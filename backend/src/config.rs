@@ -3,7 +3,10 @@ pub struct Config {
     pub database_url: String,
     pub port: u16,
     pub allowed_origins: Vec<String>,
+    pub admin_password: String,
 }
+
+const DEFAULT_ADMIN_PASSWORD: &str = "Admin_1234";
 
 impl Config {
     pub fn from_env() -> anyhow::Result<Self> {
@@ -20,18 +23,23 @@ impl Config {
             .filter(|value| !value.is_empty())
             .map(ToOwned::to_owned)
             .collect();
+        let admin_password = std::env::var("LETSORDER_ADMIN_PASSWORD")
+            .unwrap_or_else(|_| DEFAULT_ADMIN_PASSWORD.to_string());
 
         if std::env::var("LETSORDER_ENV").as_deref() == Ok("production") {
-            let password = std::env::var("LETSORDER_ADMIN_PASSWORD").map_err(|_| {
-                anyhow::anyhow!("LETSORDER_ADMIN_PASSWORD is required in production")
-            })?;
-            validate_production_admin_password(&password)?;
+            if std::env::var("LETSORDER_ADMIN_PASSWORD").is_err() {
+                return Err(anyhow::anyhow!(
+                    "LETSORDER_ADMIN_PASSWORD is required in production"
+                ));
+            }
+            validate_production_admin_password(&admin_password)?;
         }
 
         Ok(Self {
             database_url,
             port,
             allowed_origins,
+            admin_password,
         })
     }
 }

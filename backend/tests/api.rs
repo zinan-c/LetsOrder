@@ -20,7 +20,7 @@ async fn test_app() -> (Router, db::DbPool) {
         .await
         .expect("test database should connect");
     let (realtime_tx, _) = broadcast::channel(16);
-    let app = routes::router(pool.clone(), realtime_tx);
+    let app = routes::router(pool.clone(), realtime_tx, "Admin_1234".to_string());
 
     (app, pool)
 }
@@ -1327,6 +1327,52 @@ async fn concurrent_registrations_allocate_distinct_usernames() {
     assert_eq!(first.0, StatusCode::OK);
     assert_eq!(second.0, StatusCode::OK);
     assert_ne!(first.1["user"]["username"], second.1["user"]["username"]);
+}
+
+#[tokio::test]
+async fn administrator_password_rotation_rejects_the_previous_secret_immediately() {
+    let database_path = format!("/tmp/letsorder-admin-rotation-test-{}.db", Uuid::new_v4());
+    let database_url = format!("sqlite://{database_path}?mode=rwc");
+    let pool = db::connect(&database_url)
+        .await
+        .expect("test database should connect");
+    let old_password = "Old_Admin_Password_123";
+    let new_password = "New_Admin_Password_456";
+
+    let (old_realtime_tx, _) = broadcast::channel(16);
+    let old_app = routes::router(pool.clone(), old_realtime_tx, old_password.to_string());
+    let (old_login_status, _) = request_json(
+        &old_app,
+        Method::POST,
+        "/api/auth/login",
+        None,
+        json!({ "username": "suite-admin", "password": old_password }),
+    )
+    .await;
+    assert_eq!(old_login_status, StatusCode::OK);
+
+    let (new_realtime_tx, _) = broadcast::channel(16);
+    let new_app = routes::router(pool, new_realtime_tx, new_password.to_string());
+    let (rotated_old_status, _) = request_json(
+        &new_app,
+        Method::POST,
+        "/api/auth/login",
+        None,
+        json!({ "username": "suite-admin", "password": old_password }),
+    )
+    .await;
+    assert_eq!(rotated_old_status, StatusCode::FORBIDDEN);
+
+    let (new_login_status, new_login_body) = request_json(
+        &new_app,
+        Method::POST,
+        "/api/auth/login",
+        None,
+        json!({ "username": "suite-admin", "password": new_password }),
+    )
+    .await;
+    assert_eq!(new_login_status, StatusCode::OK);
+    assert_eq!(new_login_body["user"]["role"], "admin");
 }
 
 #[tokio::test]

@@ -24,6 +24,7 @@ pub struct AppState {
     pub pool: DbPool,
     pub realtime_tx: broadcast::Sender<RealtimeEvent>,
     pub login_limiter: LoginRateLimiter,
+    pub admin_password: String,
 }
 
 #[derive(Clone, Default)]
@@ -82,11 +83,16 @@ pub struct RealtimeEvent {
     pub gathering_id: Option<Uuid>,
 }
 
-pub fn router(pool: DbPool, realtime_tx: broadcast::Sender<RealtimeEvent>) -> Router {
+pub fn router(
+    pool: DbPool,
+    realtime_tx: broadcast::Sender<RealtimeEvent>,
+    admin_password: String,
+) -> Router {
     let state = AppState {
         pool,
         realtime_tx,
         login_limiter: LoginRateLimiter::default(),
+        admin_password,
     };
 
     Router::new()

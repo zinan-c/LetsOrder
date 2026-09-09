@@ -31,7 +31,7 @@ async fn main() -> anyhow::Result<()> {
         .allow_origin(allowed_origins)
         .allow_methods([Method::GET, Method::POST, Method::PATCH, Method::DELETE])
         .allow_headers([header::AUTHORIZATION, header::CONTENT_TYPE]);
-    let app = routes::router(pool, realtime_tx)
+    let app = routes::router(pool, realtime_tx, config.admin_password)
         .layer(cors)
         .layer(TraceLayer::new_for_http());
 
