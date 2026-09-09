@@ -1328,3 +1328,144 @@ async fn concurrent_registrations_allocate_distinct_usernames() {
     assert_eq!(second.0, StatusCode::OK);
     assert_ne!(first.1["user"]["username"], second.1["user"]["username"]);
 }
+
+#[tokio::test]
+async fn menu_create_waiting_on_a_lock_rechecks_the_gathering_state() {
+    let (app, pool) = test_app().await;
+    let admin_token = login_admin(&app).await;
+    let gathering = create_gathering(
+        &app,
+        &admin_token,
+        "Concurrent menu create",
+        "2099-07-06T12:00:00Z",
+    )
+    .await;
+    let gathering_id = gathering["id"].as_str().expect("gathering id");
+    let user = register_user(&app, "Concurrent Creator", gathering_id).await;
+    let user_token = user["token"].as_str().expect("user token").to_string();
+    let participant_id = user["participant"]["id"]
+        .as_str()
+        .expect("participant id")
+        .to_string();
+
+    let mut lock_transaction = pool.begin().await.expect("lock transaction should begin");
+    sqlx::query(
+        "UPDATE gatherings SET status = 'locked', is_locked = 1, locked_at = CURRENT_TIMESTAMP WHERE id = ?",
+    )
+    .bind(gathering_id)
+    .execute(&mut *lock_transaction)
+    .await
+    .expect("gathering should lock inside transaction");
+
+    let create_app = app.clone();
+    let create_path = format!("/api/gatherings/{gathering_id}/menu-items");
+    let create_task = tokio::spawn(async move {
+        request_json(
+            &create_app,
+            Method::POST,
+            &create_path,
+            Some(&user_token),
+            json!({
+                "created_by": participant_id,
+                "name": "Too late dish",
+                "status": "planned"
+            }),
+        )
+        .await
+    });
+
+    tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+    lock_transaction
+        .commit()
+        .await
+        .expect("lock transaction should commit");
+    let (status, _) = create_task.await.expect("create task should complete");
+    assert_eq!(status, StatusCode::FORBIDDEN);
+
+    let item_count: (i64,) =
+        sqlx::query_as("SELECT COUNT(*) FROM menu_items WHERE gathering_id = ?")
+            .bind(gathering_id)
+            .fetch_one(&pool)
+            .await
+            .expect("menu item count should query");
+    assert_eq!(item_count.0, 0);
+}
+
+#[tokio::test]
+async fn menu_update_waiting_on_a_lock_rechecks_the_gathering_state() {
+    let (app, pool) = test_app().await;
+    let admin_token = login_admin(&app).await;
+    let gathering = create_gathering(
+        &app,
+        &admin_token,
+        "Concurrent menu update",
+        "2099-07-06T12:00:00Z",
+    )
+    .await;
+    let gathering_id = gathering["id"].as_str().expect("gathering id");
+    let user = register_user(&app, "Concurrent Editor", gathering_id).await;
+    let user_token = user["token"].as_str().expect("user token").to_string();
+    let participant_id = user["participant"]["id"]
+        .as_str()
+        .expect("participant id")
+        .to_string();
+    let (create_status, create_body) = request_json(
+        &app,
+        Method::POST,
+        &format!("/api/gatherings/{gathering_id}/menu-items"),
+        Some(&user_token),
+        json!({
+            "created_by": participant_id,
+            "name": "Original dish",
+            "status": "planned"
+        }),
+    )
+    .await;
+    assert_eq!(create_status, StatusCode::OK);
+    let menu_item_id = create_body["menu_item"]["id"]
+        .as_str()
+        .expect("menu item id")
+        .to_string();
+
+    let mut lock_transaction = pool.begin().await.expect("lock transaction should begin");
+    sqlx::query(
+        "UPDATE gatherings SET status = 'locked', is_locked = 1, locked_at = CURRENT_TIMESTAMP WHERE id = ?",
+    )
+    .bind(gathering_id)
+    .execute(&mut *lock_transaction)
+    .await
+    .expect("gathering should lock inside transaction");
+
+    let update_app = app.clone();
+    let update_path = format!("/api/menu-items/{menu_item_id}");
+    let update_task = tokio::spawn(async move {
+        request_json(
+            &update_app,
+            Method::PATCH,
+            &update_path,
+            Some(&user_token),
+            json!({
+                "updated_by": participant_id,
+                "name": "Too late update",
+                "expected_revision": 1
+            }),
+        )
+        .await
+    });
+
+    tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+    lock_transaction
+        .commit()
+        .await
+        .expect("lock transaction should commit");
+    let (status, _) = update_task.await.expect("update task should complete");
+    assert_eq!(status, StatusCode::FORBIDDEN);
+
+    let item: (String, i64) =
+        sqlx::query_as("SELECT name, revision FROM menu_items WHERE id = ?")
+            .bind(&menu_item_id)
+            .fetch_one(&pool)
+            .await
+            .expect("menu item should query");
+    assert_eq!(item, ("Original dish".to_string(), 1));
+}

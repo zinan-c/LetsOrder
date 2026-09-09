@@ -8,8 +8,8 @@ use crate::{
 };
 
 use super::common::{
-    ensure_gathering_editable, ensure_participant_in_gathering, get_gathering_by_id,
-    get_menu_item_by_id, insert_activity_log_tx, parse_uuid, touch_participant_menu_activity_tx,
+    get_gathering_by_id, get_menu_item_by_id, insert_activity_log_tx, parse_uuid,
+    touch_participant_menu_activity_tx,
 };
 
 struct MenuItemChangeAfter {
@@ -54,8 +54,6 @@ pub async fn create_menu_item(
     gathering_id: Uuid,
     payload: CreateMenuItemRequest,
 ) -> AppResult<MenuItem> {
-    ensure_gathering_editable(pool, gathering_id).await?;
-    ensure_participant_in_gathering(pool, gathering_id, payload.created_by).await?;
     validate_menu_item_name(&payload.name)?;
 
     let quantity = payload.quantity.unwrap_or(1);
@@ -68,13 +66,23 @@ pub async fn create_menu_item(
     let mut transaction = pool.begin().await?;
     let menu_item_id = Uuid::new_v4();
 
-    sqlx::query(
+    let insert_result = sqlx::query(
         r#"
         INSERT INTO menu_items (
             id, gathering_id, created_by, name, category, quantity, unit,
             owner_name, reference_url, note, status, revision, created_at, updated_at
         )
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?)
+        SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?
+        FROM gatherings
+        WHERE id = ?
+          AND status = 'active'
+          AND is_locked = 0
+          AND expires_at > ?
+          AND EXISTS (
+              SELECT 1
+              FROM participants
+              WHERE id = ? AND gathering_id = gatherings.id
+          )
         "#,
     )
     .bind(menu_item_id.to_string())
@@ -90,8 +98,15 @@ pub async fn create_menu_item(
     .bind(status)
     .bind(now)
     .bind(now)
+    .bind(gathering_id.to_string())
+    .bind(now)
+    .bind(payload.created_by.to_string())
     .execute(&mut *transaction)
     .await?;
+
+    if insert_result.rows_affected() == 0 {
+        return Err(AppError::Forbidden);
+    }
 
     insert_activity_log_tx(
         &mut transaction,
@@ -117,20 +132,10 @@ pub async fn update_menu_item(
 ) -> AppResult<MenuItem> {
     let current = get_menu_item_by_id(pool, menu_item_id).await?;
     let gathering_id = current.gathering_id;
-    ensure_gathering_editable(pool, gathering_id).await?;
-    ensure_participant_in_gathering(pool, gathering_id, payload.updated_by).await?;
 
     let expected_revision = payload
         .expected_revision
         .ok_or_else(|| AppError::Validation("expected_revision is required".to_string()))?;
-
-    if expected_revision != current.revision {
-        return Err(AppError::Conflict(serde_json::json!({
-            "error": "menu item was updated by someone else",
-            "latest_menu_item": current,
-            "submitted": payload
-        })));
-    }
 
     let submitted_payload = payload.clone();
     let before = current.clone();
@@ -183,6 +188,17 @@ pub async fn update_menu_item(
             updated_at = ?
         WHERE id = ?
           AND revision = ?
+          AND EXISTS (
+              SELECT 1
+              FROM gatherings
+              JOIN participants
+                ON participants.gathering_id = gatherings.id
+               AND participants.id = ?
+              WHERE gatherings.id = menu_items.gathering_id
+                AND gatherings.status = 'active'
+                AND gatherings.is_locked = 0
+                AND gatherings.expires_at > ?
+          )
         "#,
     )
     .bind(payload.updated_by.to_string())
@@ -197,10 +213,18 @@ pub async fn update_menu_item(
     .bind(now)
     .bind(menu_item_id.to_string())
     .bind(expected_revision)
+    .bind(payload.updated_by.to_string())
+    .bind(now)
     .execute(&mut *transaction)
     .await?;
 
     if update_result.rows_affected() == 0 {
+        transaction.rollback().await?;
+        let gathering = get_gathering_by_id(pool, gathering_id).await?;
+        if gathering.status != "active" || gathering.is_locked || gathering.expires_at <= now {
+            return Err(AppError::Forbidden);
+        }
+
         let latest = get_menu_item_by_id(pool, menu_item_id).await?;
 
         return Err(AppError::Conflict(serde_json::json!({
