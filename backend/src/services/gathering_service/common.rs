@@ -165,12 +165,16 @@ pub(super) async fn sync_expired_gathering(
             r#"
             UPDATE gatherings
             SET status = 'locked', is_locked = 1, locked_at = ?, updated_at = ?
-            WHERE id = ? AND status = 'active'
+            WHERE id = ?
+              AND status = 'active'
+              AND is_locked = 0
+              AND expires_at <= ?
             "#,
         )
         .bind(now)
         .bind(now)
         .bind(gathering.id.to_string())
+        .bind(now)
         .execute(pool)
         .await?;
 
@@ -325,6 +329,62 @@ fn slugify_title(title: &str) -> String {
         Uuid::new_v4().simple().to_string()[..8].to_string()
     } else {
         slug
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use chrono::{Duration, Utc};
+    use uuid::Uuid;
+
+    use crate::db;
+
+    use super::{get_gathering_by_id, sync_expired_gathering};
+
+    #[tokio::test]
+    async fn stale_request_expiry_does_not_override_a_deadline_extension() {
+        let database_path = format!("/tmp/letsorder-common-test-{}.db", Uuid::new_v4());
+        let pool = db::connect(&format!("sqlite://{database_path}?mode=rwc"))
+            .await
+            .expect("test database should connect");
+        let gathering_id = Uuid::new_v4();
+        let expired_at = Utc::now() - Duration::minutes(1);
+        let extended_until = Utc::now() + Duration::hours(1);
+
+        sqlx::query(
+            r#"
+            INSERT INTO gatherings (
+                id, title, invite_code, status, is_locked, expires_at, created_at, updated_at
+            )
+            VALUES (?, 'Expiry race', ?, 'active', 0, ?, ?, ?)
+            "#,
+        )
+        .bind(gathering_id.to_string())
+        .bind(format!("expiry-{}", gathering_id.simple()))
+        .bind(expired_at)
+        .bind(Utc::now())
+        .bind(Utc::now())
+        .execute(&pool)
+        .await
+        .expect("gathering should insert");
+
+        let stale = get_gathering_by_id(&pool, gathering_id)
+            .await
+            .expect("stale gathering should load");
+        sqlx::query("UPDATE gatherings SET expires_at = ?, updated_at = ? WHERE id = ?")
+            .bind(extended_until)
+            .bind(Utc::now())
+            .bind(gathering_id.to_string())
+            .execute(&pool)
+            .await
+            .expect("deadline should extend");
+
+        let current = sync_expired_gathering(&pool, stale)
+            .await
+            .expect("expiry synchronization should succeed");
+        assert_eq!(current.status, "active");
+        assert!(!current.is_locked);
+        assert_eq!(current.expires_at, extended_until);
     }
 }
 
