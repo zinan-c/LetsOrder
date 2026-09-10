@@ -160,6 +160,73 @@ test('dish editor shows conflict dialog for stale edits', async ({ page, request
   await expect(page.getByText('Loaded the latest dish. Review it, then save again if needed.')).toBeVisible();
 });
 
+test('remote menu edits and locking refresh another browser', async ({
+  browser,
+  page,
+  request,
+}) => {
+  const admin = await loginAdmin(request);
+  const gathering = await createGathering(request, admin.token);
+  const firstUser = await registerUser(
+    request,
+    `Realtime Chef A ${Date.now()}`,
+    gathering.id,
+  );
+  const secondUser = await registerUser(
+    request,
+    `Realtime Chef B ${Date.now()}`,
+    gathering.id,
+  );
+  const participantId = firstUser.participant?.id;
+  expect(participantId).toBeTruthy();
+  const menuItem = await createMenuItem(
+    request,
+    firstUser.token,
+    gathering.id,
+    participantId!,
+  );
+  const secondContext = await browser.newContext({
+    baseURL: 'http://127.0.0.1:5173',
+  });
+  const secondPage = await secondContext.newPage();
+
+  try {
+    await setAuth(page, firstUser);
+    await setAuth(secondPage, secondUser);
+    const firstSocket = page.waitForEvent('websocket');
+    const secondSocket = secondPage.waitForEvent('websocket');
+    await Promise.all([
+      page.goto(`/menu/${gathering.invite_code}`),
+      secondPage.goto(`/menu/${gathering.invite_code}`),
+    ]);
+    await Promise.all([firstSocket, secondSocket]);
+    await expect(page.getByRole('heading', { name: menuItem.name })).toBeVisible();
+    await expect(
+      secondPage.getByRole('heading', { name: menuItem.name }),
+    ).toBeVisible();
+
+    const updatedName = `Realtime noodles ${Date.now()}`;
+    await page.getByRole('button', { name: 'Edit item' }).click();
+    await page.getByLabel('Dish name').fill(updatedName);
+    await page.getByRole('button', { name: 'Save changes' }).click();
+
+    await expect(
+      secondPage.getByRole('heading', { name: updatedName }),
+    ).toBeVisible();
+
+    const lockResponse = await request.post(
+      `/api/gatherings/${gathering.id}/lock`,
+      { headers: { Authorization: `Bearer ${admin.token}` } },
+    );
+    expect(lockResponse.ok()).toBeTruthy();
+    await expect(secondPage).toHaveURL(
+      `/review/${gathering.invite_code}`,
+    );
+  } finally {
+    await secondContext.close();
+  }
+});
+
 test('claimed host can open On Track without exposing admin deadline controls', async ({
   page,
   request,

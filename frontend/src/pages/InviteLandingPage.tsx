@@ -2,6 +2,7 @@ import { FormEvent, useState } from 'react';
 import { useMutation, useQuery } from '@tanstack/react-query';
 import { Link, useParams } from 'react-router-dom';
 import { getGatheringByInviteCode, joinGathering } from '../api/gatherings';
+import { queryKeys } from '../api/queryKeys';
 import PageCard from '../components/PageCard';
 import { mockMenuItems } from '../data/mockGathering';
 
@@ -9,7 +10,7 @@ export default function InviteLandingPage() {
   const { inviteCode } = useParams();
   const [displayName, setDisplayName] = useState('');
   const gatheringQuery = useQuery({
-    queryKey: ['gathering', inviteCode],
+    queryKey: queryKeys.gatheringByInviteCode(inviteCode),
     queryFn: () => getGatheringByInviteCode(inviteCode ?? ''),
     enabled: Boolean(inviteCode),
     retry: false,

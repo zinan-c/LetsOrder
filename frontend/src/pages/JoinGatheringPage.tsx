@@ -1,6 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useNavigate } from 'react-router-dom';
 import { joinGathering, listActiveGatherings } from '../api/gatherings';
+import { queryKeys } from '../api/queryKeys';
 import PageCard from '../components/PageCard';
 import StatusPill from '../components/StatusPill';
 import type { GatheringListItem } from '../types/gathering';
@@ -19,7 +20,7 @@ export default function JoinGatheringPage() {
   const navigate = useNavigate();
   const queryClient = useQueryClient();
   const activeGatheringsQuery = useQuery({
-    queryKey: ['active-gatherings'],
+    queryKey: queryKeys.activeGatherings,
     queryFn: listActiveGatherings,
     retry: false,
   });
@@ -27,8 +28,10 @@ export default function JoinGatheringPage() {
     mutationFn: (gathering: GatheringListItem) => joinGathering(gathering.id, ''),
     onSuccess: async (_response, gathering) => {
       await Promise.all([
-        queryClient.invalidateQueries({ queryKey: ['gatherings'] }),
-        queryClient.invalidateQueries({ queryKey: ['participants', gathering.id] }),
+        queryClient.invalidateQueries({ queryKey: queryKeys.gatherings }),
+        queryClient.invalidateQueries({
+          queryKey: queryKeys.participants(gathering.id),
+        }),
       ]);
       navigate(`/menu/${gathering.invite_code}`);
     },

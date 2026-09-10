@@ -9,6 +9,7 @@ import {
   uploadPhoto,
 } from '../api/gatherings';
 import { listMenuItems, listMenuRatings, rateMenuItem } from '../api/menuItems';
+import { queryKeys } from '../api/queryKeys';
 import DishCard from '../components/DishCard';
 import PageCard from '../components/PageCard';
 import StatusPill from '../components/StatusPill';
@@ -23,14 +24,14 @@ export default function ReviewPage() {
   const [editingPhotoTitle, setEditingPhotoTitle] = useState('');
   const isAdmin = getCurrentUser()?.role === 'admin';
   const gatheringQuery = useQuery({
-    queryKey: ['gathering', inviteCode],
+    queryKey: queryKeys.gatheringByInviteCode(inviteCode),
     queryFn: () => getGatheringByInviteCode(inviteCode ?? ''),
     enabled: Boolean(inviteCode),
     retry: false,
   });
   const gathering = gatheringQuery.data?.gathering;
   const menuItemsQuery = useQuery({
-    queryKey: ['menu-items', gathering?.id],
+    queryKey: queryKeys.menuItems(gathering?.id),
     queryFn: () => listMenuItems(gathering?.id ?? ''),
     enabled: Boolean(gathering?.id && gathering?.is_locked),
     retry: false,
@@ -39,7 +40,7 @@ export default function ReviewPage() {
     menuItemsQuery.data?.menu_items.filter((item) => item.status !== 'cancelled') ??
     [];
   const ratingsQuery = useQuery({
-    queryKey: ['menu-ratings', gathering?.id],
+    queryKey: queryKeys.menuRatings(gathering?.id),
     queryFn: () => listMenuRatings(gathering?.id ?? ''),
     enabled: Boolean(gathering?.id && gathering?.is_locked),
     retry: false,
@@ -51,7 +52,7 @@ export default function ReviewPage() {
     ]),
   );
   const photosQuery = useQuery({
-    queryKey: ['photos', gathering?.id],
+    queryKey: queryKeys.photos(gathering?.id),
     queryFn: () => listPhotos(gathering?.id ?? ''),
     enabled: Boolean(gathering?.id && gathering?.is_locked),
     retry: false,
@@ -61,8 +62,12 @@ export default function ReviewPage() {
       uploadPhoto(gathering?.id ?? '', file, caption),
     onSuccess: async () => {
       setPhotoTitle('');
-      await queryClient.invalidateQueries({ queryKey: ['photos', gathering?.id] });
-      await queryClient.invalidateQueries({ queryKey: ['activity-logs', gathering?.id] });
+      await queryClient.invalidateQueries({
+        queryKey: queryKeys.photos(gathering?.id),
+      });
+      await queryClient.invalidateQueries({
+        queryKey: queryKeys.activityLogs(gathering?.id),
+      });
     },
   });
   const photoCaptionMutation = useMutation({
@@ -71,23 +76,35 @@ export default function ReviewPage() {
     onSuccess: async () => {
       setEditingPhotoId(null);
       setEditingPhotoTitle('');
-      await queryClient.invalidateQueries({ queryKey: ['photos', gathering?.id] });
-      await queryClient.invalidateQueries({ queryKey: ['activity-logs', gathering?.id] });
+      await queryClient.invalidateQueries({
+        queryKey: queryKeys.photos(gathering?.id),
+      });
+      await queryClient.invalidateQueries({
+        queryKey: queryKeys.activityLogs(gathering?.id),
+      });
     },
   });
   const photoDeleteMutation = useMutation({
     mutationFn: deletePhoto,
     onSuccess: async () => {
-      await queryClient.invalidateQueries({ queryKey: ['photos', gathering?.id] });
-      await queryClient.invalidateQueries({ queryKey: ['activity-logs', gathering?.id] });
+      await queryClient.invalidateQueries({
+        queryKey: queryKeys.photos(gathering?.id),
+      });
+      await queryClient.invalidateQueries({
+        queryKey: queryKeys.activityLogs(gathering?.id),
+      });
     },
   });
   const ratingMutation = useMutation({
     mutationFn: ({ menuItemId, rating }: { menuItemId: string; rating: number }) =>
       rateMenuItem(menuItemId, rating),
     onSuccess: async () => {
-      await queryClient.invalidateQueries({ queryKey: ['menu-ratings', gathering?.id] });
-      await queryClient.invalidateQueries({ queryKey: ['activity-logs', gathering?.id] });
+      await queryClient.invalidateQueries({
+        queryKey: queryKeys.menuRatings(gathering?.id),
+      });
+      await queryClient.invalidateQueries({
+        queryKey: queryKeys.activityLogs(gathering?.id),
+      });
     },
   });
   const uploadedPhotos = photosQuery.data?.photos ?? [];

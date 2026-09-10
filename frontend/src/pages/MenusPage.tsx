@@ -5,6 +5,7 @@ import {
   deleteGathering,
   listGatherings,
 } from '../api/gatherings';
+import { queryKeys } from '../api/queryKeys';
 import PageCard from '../components/PageCard';
 import StatusPill from '../components/StatusPill';
 import type { GatheringListItem } from '../types/gathering';
@@ -19,7 +20,7 @@ export default function MenusPage() {
     null,
   );
   const gatheringsQuery = useQuery({
-    queryKey: ['gatherings', currentUser?.id],
+    queryKey: queryKeys.gatheringsForUser(currentUser?.id),
     queryFn: listGatherings,
     enabled: Boolean(currentUser),
     retry: false,
@@ -29,7 +30,7 @@ export default function MenusPage() {
     mutationFn: deleteGathering,
     onSuccess: async () => {
       setMenuToDelete(null);
-      await queryClient.invalidateQueries({ queryKey: ['gatherings'] });
+      await queryClient.invalidateQueries({ queryKey: queryKeys.gatherings });
     },
   });
 

@@ -8,6 +8,7 @@ import {
   lockGathering,
   updateGatheringDeadline,
 } from '../api/gatherings';
+import { queryKeys } from '../api/queryKeys';
 import PageCard from '../components/PageCard';
 import StatusPill from '../components/StatusPill';
 import type { ActivityLog, Participant } from '../types/gathering';
@@ -206,7 +207,7 @@ export default function HostDashboardPage() {
   }
 
   const gatheringQuery = useQuery({
-    queryKey: ['gathering', inviteCode],
+    queryKey: queryKeys.gatheringByInviteCode(inviteCode),
     queryFn: () => getGatheringByInviteCode(inviteCode ?? ''),
     enabled: Boolean(inviteCode),
     retry: false,
@@ -214,14 +215,14 @@ export default function HostDashboardPage() {
   const gathering = gatheringQuery.data?.gathering;
 
   const participantsQuery = useQuery({
-    queryKey: ['participants', gathering?.id],
+    queryKey: queryKeys.participants(gathering?.id),
     queryFn: () => listParticipants(gathering?.id ?? ''),
     enabled: Boolean(gathering?.id),
     retry: false,
   });
 
   const activityQuery = useQuery({
-    queryKey: ['activity-logs', gathering?.id],
+    queryKey: queryKeys.activityLogs(gathering?.id),
     queryFn: () => listActivityLogs(gathering?.id ?? ''),
     enabled: Boolean(gathering?.id),
     retry: false,
@@ -235,10 +236,17 @@ export default function HostDashboardPage() {
     onSuccess: async (response) => {
       setDeadline(toDateTimeLocalValue(response.gathering.expires_at));
       showButtonFeedback('lock');
-      queryClient.setQueryData(['gathering', inviteCode], response);
-      await queryClient.invalidateQueries({ queryKey: ['gathering', inviteCode] });
-      await queryClient.invalidateQueries({ queryKey: ['gatherings'] });
-      await queryClient.invalidateQueries({ queryKey: ['activity-logs', gathering?.id] });
+      queryClient.setQueryData(
+        queryKeys.gatheringByInviteCode(inviteCode),
+        response,
+      );
+      await queryClient.invalidateQueries({
+        queryKey: queryKeys.gatheringByInviteCode(inviteCode),
+      });
+      await queryClient.invalidateQueries({ queryKey: queryKeys.gatherings });
+      await queryClient.invalidateQueries({
+        queryKey: queryKeys.activityLogs(gathering?.id),
+      });
     },
   });
 
@@ -254,10 +262,17 @@ export default function HostDashboardPage() {
     onSuccess: async (response) => {
       setDeadline(toDateTimeLocalValue(response.gathering.expires_at));
       showButtonFeedback('deadline');
-      queryClient.setQueryData(['gathering', inviteCode], response);
-      await queryClient.invalidateQueries({ queryKey: ['gathering', inviteCode] });
-      await queryClient.invalidateQueries({ queryKey: ['gatherings'] });
-      await queryClient.invalidateQueries({ queryKey: ['activity-logs', gathering?.id] });
+      queryClient.setQueryData(
+        queryKeys.gatheringByInviteCode(inviteCode),
+        response,
+      );
+      await queryClient.invalidateQueries({
+        queryKey: queryKeys.gatheringByInviteCode(inviteCode),
+      });
+      await queryClient.invalidateQueries({ queryKey: queryKeys.gatherings });
+      await queryClient.invalidateQueries({
+        queryKey: queryKeys.activityLogs(gathering?.id),
+      });
     },
   });
 

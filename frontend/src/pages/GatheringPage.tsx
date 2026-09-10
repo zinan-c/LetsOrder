@@ -1,26 +1,32 @@
 import { FormEvent, useEffect, useMemo, useRef, useState } from 'react';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useLocation, useNavigate, useParams } from 'react-router-dom';
 import {
   claimHost,
+  getGatheringByInviteCode,
   joinGathering,
   joinGatheringByInviteCode,
   listParticipants,
+  type GetGatheringResponse,
+  type ListParticipantsResponse,
 } from '../api/gatherings';
 import {
   createMenuItem,
   listDishRecommendations,
   listMenuItems,
   updateMenuItem,
+  type MenuItemsResponse,
   type UpdateMenuItemPayload,
 } from '../api/menuItems';
 import { ApiError } from '../api/client';
+import { queryKeys } from '../api/queryKeys';
 import ConflictModal from '../components/ConflictModal';
 import DishCard from '../components/DishCard';
 import DishEditorModal from '../components/DishEditorModal';
 import GatheringSummary from '../components/GatheringSummary';
 import JoinMenuModal from '../components/JoinMenuModal';
 import MenuFilters from '../components/MenuFilters';
-import type { Gathering, Participant } from '../types/gathering';
+import type { Participant } from '../types/gathering';
 import type { DishRecommendation, MenuItem, MenuItemStatus } from '../types/menu';
 import {
   getCookieUser,
@@ -37,6 +43,9 @@ interface MenuItemConflict {
   latestItem: MenuItem;
   pendingPayload: UpdateMenuItemPayload;
 }
+
+const EMPTY_PARTICIPANTS: Participant[] = [];
+const EMPTY_MENU_ITEMS: MenuItem[] = [];
 
 function normalizeReferenceUrl(value: FormDataEntryValue | null) {
   const text = String(value ?? '').trim();
@@ -72,16 +81,17 @@ export default function GatheringPage() {
   const { inviteCode } = useParams();
   const location = useLocation();
   const navigate = useNavigate();
+  const queryClient = useQueryClient();
   const dishEditorFormRef = useRef<HTMLFormElement | null>(null);
   const [editingItem, setEditingItem] = useState<MenuItem | null>(null);
   const [isEditorOpen, setIsEditorOpen] = useState(false);
   const [selectedChef, setSelectedChef] = useState(() => getCookieUser());
   const [chefRecommendations, setChefRecommendations] = useState<DishRecommendation[]>([]);
   const [isLoadingRecommendations, setIsLoadingRecommendations] = useState(false);
-  const [menuItems, setMenuItems] = useState<MenuItem[]>([]);
-  const [currentGathering, setCurrentGathering] = useState<Gathering | null>(null);
-  const [participants, setParticipants] = useState<Participant[]>([]);
-  const [gatheringId, setGatheringId] = useState<string | null>(null);
+  const [gatheringSession, setGatheringSession] = useState<{
+    inviteCode: string;
+    gatheringId: string;
+  } | null>(null);
   const [currentUser, setCurrentUser] = useState(() => getCookieUser());
   const [displayName, setDisplayName] = useState(() => getCookieUser());
   const [participantId, setParticipantId] = useState<string | null>(() =>
@@ -95,6 +105,31 @@ export default function GatheringPage() {
   const [loadError, setLoadError] = useState<string | null>(null);
   const [statusFilter, setStatusFilter] = useState<'all' | MenuItemStatus>('all');
   const [categoryFilter, setCategoryFilter] = useState('all');
+  const gatheringId =
+    gatheringSession && gatheringSession.inviteCode === inviteCode
+      ? gatheringSession.gatheringId
+      : null;
+  const gatheringQuery = useQuery({
+    queryKey: queryKeys.gatheringByInviteCode(inviteCode),
+    queryFn: () => getGatheringByInviteCode(inviteCode ?? ''),
+    enabled: Boolean(inviteCode && gatheringId),
+    retry: false,
+  });
+  const currentGathering = gatheringQuery.data?.gathering ?? null;
+  const participantsQuery = useQuery({
+    queryKey: queryKeys.participants(gatheringId ?? undefined),
+    queryFn: () => listParticipants(gatheringId ?? ''),
+    enabled: Boolean(gatheringId),
+    retry: false,
+  });
+  const participants = participantsQuery.data?.participants ?? EMPTY_PARTICIPANTS;
+  const menuItemsQuery = useQuery({
+    queryKey: queryKeys.menuItems(gatheringId ?? undefined),
+    queryFn: () => listMenuItems(gatheringId ?? ''),
+    enabled: Boolean(gatheringId),
+    retry: false,
+  });
+  const menuItems = menuItemsQuery.data?.menu_items ?? EMPTY_MENU_ITEMS;
   const categoryFilterOptions = useMemo(
     () =>
       [
@@ -170,8 +205,10 @@ export default function GatheringPage() {
           throw new Error('Missing gathering response.');
         }
 
-        setCurrentGathering(gathering);
-        setGatheringId(gathering.id);
+        queryClient.setQueryData<GetGatheringResponse>(
+          queryKeys.gatheringByInviteCode(currentInviteCode),
+          { gathering },
+        );
         setLoadError(null);
         let effectiveParticipant = joinResponse.participant;
         const hostClaimToken = new URLSearchParams(
@@ -206,15 +243,10 @@ export default function GatheringPage() {
           localStorage.removeItem(participantStorageKey(currentInviteCode));
         }
 
-        if (gathering.is_locked && !isReviewReturn) {
-          navigate(`/review/${currentInviteCode}`, { replace: true });
-          return;
-        }
-
-        const participantsResponse = await listParticipants(gathering.id);
-        if (!ignore) {
-          setParticipants(participantsResponse.participants);
-        }
+        setGatheringSession({
+          inviteCode: currentInviteCode,
+          gatheringId: gathering.id,
+        });
 
         const cookieUser = getCookieUser();
         if (cookieUser) {
@@ -222,16 +254,13 @@ export default function GatheringPage() {
           setDisplayName(cookieUser);
         }
 
-        const menuResponse = await listMenuItems(gathering.id);
-        if (!ignore) {
-          setMenuItems(menuResponse.menu_items);
-        }
       } catch {
         if (!ignore) {
-          setGatheringId(null);
-          setCurrentGathering(null);
-          setParticipants([]);
-          setMenuItems([]);
+          setGatheringSession(null);
+          queryClient.removeQueries({
+            queryKey: queryKeys.gatheringByInviteCode(currentInviteCode),
+            exact: true,
+          });
           setLoadError('Could not load this menu. Please check your access or try again.');
         }
       }
@@ -242,7 +271,13 @@ export default function GatheringPage() {
     return () => {
       ignore = true;
     };
-  }, [currentUser, inviteCode, isReviewReturn, navigate]);
+  }, [currentUser, inviteCode, queryClient]);
+
+  useEffect(() => {
+    if (currentGathering?.is_locked && inviteCode && !isReviewReturn) {
+      navigate(`/review/${inviteCode}`, { replace: true });
+    }
+  }, [currentGathering?.is_locked, inviteCode, isReviewReturn, navigate]);
 
   useEffect(() => {
     const chefName = selectedChef.trim();
@@ -332,7 +367,17 @@ export default function GatheringPage() {
       setCookieUser(name);
       setCurrentUser(name);
       setParticipantId(participant.id);
-      setParticipants((items) => [participant, ...items]);
+      queryClient.setQueryData<ListParticipantsResponse>(
+        queryKeys.participants(gatheringId),
+        (current) => ({
+          participants: current
+            ? [
+                participant,
+                ...current.participants.filter((item) => item.id !== participant.id),
+              ]
+            : [participant],
+        }),
+      );
     } catch (error) {
       setJoinError(error instanceof Error ? error.message : 'Failed to join menu.');
     } finally {
@@ -389,6 +434,30 @@ export default function GatheringPage() {
     fillInput('status', 'planned');
   }
 
+  function cacheMenuItem(menuItem: MenuItem) {
+    queryClient.setQueryData<MenuItemsResponse>(
+      queryKeys.menuItems(menuItem.gathering_id),
+      (current) => {
+        if (!current) {
+          return { menu_items: [menuItem] };
+        }
+
+        const itemIndex = current.menu_items.findIndex(
+          (item) => item.id === menuItem.id,
+        );
+        if (itemIndex === -1) {
+          return { menu_items: [...current.menu_items, menuItem] };
+        }
+
+        return {
+          menu_items: current.menu_items.map((item) =>
+            item.id === menuItem.id ? menuItem : item,
+          ),
+        };
+      },
+    );
+  }
+
   async function handleSaveMenuItem(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
 
@@ -417,11 +486,7 @@ export default function GatheringPage() {
         );
         const response = await updateMenuItem(editingItem.id, pendingPayload);
 
-        setMenuItems((items) =>
-          items.map((item) =>
-            item.id === response.menu_item.id ? response.menu_item : item,
-          ),
-        );
+        cacheMenuItem(response.menu_item);
       } else {
         const response = await createMenuItem(gatheringId, {
           created_by: participantId,
@@ -436,7 +501,7 @@ export default function GatheringPage() {
           status: String(formData.get('status') ?? 'planned') as MenuItemStatus,
         });
 
-        setMenuItems((items) => [...items, response.menu_item]);
+        cacheMenuItem(response.menu_item);
       }
 
       closeEditor();
@@ -453,13 +518,7 @@ export default function GatheringPage() {
               body.latest_menu_item.revision,
             ),
           });
-          setMenuItems((items) =>
-            items.map((item) =>
-              item.id === body.latest_menu_item?.id
-                ? body.latest_menu_item
-                : item,
-            ),
-          );
+          cacheMenuItem(body.latest_menu_item);
           return;
         }
       }
@@ -493,11 +552,7 @@ export default function GatheringPage() {
 
     try {
       const response = await updateMenuItem(editingItem.id, conflict.pendingPayload);
-      setMenuItems((items) =>
-        items.map((item) =>
-          item.id === response.menu_item.id ? response.menu_item : item,
-        ),
-      );
+      cacheMenuItem(response.menu_item);
       setConflict(null);
       closeEditor();
     } catch (error) {
@@ -519,6 +574,17 @@ export default function GatheringPage() {
   const needsDisplayName = Boolean(currentGathering && !participantId && !isAdmin);
   const canEditMenu = Boolean(participantId) && !isCurrentMenuLocked;
   const adminAddDishHint = isAdmin && !participantId && !isCurrentMenuLocked;
+  const serverStateError =
+    loadError ??
+    (gatheringQuery.isError && !gatheringQuery.data
+      ? 'Could not load this menu. Please check your access or try again.'
+      : null) ??
+    (participantsQuery.isError && !participantsQuery.data
+      ? 'Could not load menu participants. Please try again.'
+      : null) ??
+    (menuItemsQuery.isError && !menuItemsQuery.data
+      ? 'Could not load menu items. Please try again.'
+      : null);
 
   return (
     <div className="menu-workspace">
@@ -551,7 +617,7 @@ export default function GatheringPage() {
           ) : null}
         </div>
 
-        {loadError ? <p className="error">{loadError}</p> : null}
+        {serverStateError ? <p className="error">{serverStateError}</p> : null}
 
         {!needsDisplayName ? (
           <>

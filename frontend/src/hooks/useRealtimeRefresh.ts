@@ -3,6 +3,7 @@ import type { QueryClient } from '@tanstack/react-query';
 import type { User } from '../types/auth';
 import { getAuthToken } from '../utils/user';
 import { createWebSocketTicket } from '../api/auth';
+import { queryKeys } from '../api/queryKeys';
 
 export default function useRealtimeRefresh(
   currentUser: User | null,
@@ -75,24 +76,24 @@ export default function useRealtimeRefresh(
           return;
         }
 
-        queryClient.invalidateQueries({ queryKey: ['gatherings'] });
-        queryClient.invalidateQueries({ queryKey: ['gathering'] });
+        queryClient.invalidateQueries({ queryKey: queryKeys.gatherings });
+        queryClient.invalidateQueries({ queryKey: queryKeys.gathering });
 
         if (message.gathering_id) {
           queryClient.invalidateQueries({
-            queryKey: ['menu-items', message.gathering_id],
+            queryKey: queryKeys.menuItems(message.gathering_id),
           });
           queryClient.invalidateQueries({
-            queryKey: ['menu-ratings', message.gathering_id],
+            queryKey: queryKeys.menuRatings(message.gathering_id),
           });
           queryClient.invalidateQueries({
-            queryKey: ['participants', message.gathering_id],
+            queryKey: queryKeys.participants(message.gathering_id),
           });
           queryClient.invalidateQueries({
-            queryKey: ['activity-logs', message.gathering_id],
+            queryKey: queryKeys.activityLogs(message.gathering_id),
           });
           queryClient.invalidateQueries({
-            queryKey: ['photos', message.gathering_id],
+            queryKey: queryKeys.photos(message.gathering_id),
           });
         }
       } catch {
