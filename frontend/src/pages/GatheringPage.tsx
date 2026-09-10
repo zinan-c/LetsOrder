@@ -182,6 +182,9 @@ export default function GatheringPage() {
             effectiveParticipant = (
               await claimHost(gathering.id, hostClaimToken)
             ).participant;
+            localStorage.removeItem(
+              `letsorder:${currentInviteCode}:access_token`,
+            );
             window.history.replaceState(
               null,
               '',

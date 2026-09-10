@@ -171,16 +171,51 @@ test('claimed host can open On Track without exposing admin deadline controls', 
     'E2E Host Claimant',
     created.gathering.id,
   );
-  const claimResponse = await request.post(
-    `/api/gatherings/${created.gathering.id}/host/claim`,
+  await setAuth(page, host);
+  await page.addInitScript(
+    ({ inviteCode, claimToken }) => {
+      window.localStorage.setItem(
+        `letsorder:${inviteCode}:access_token`,
+        claimToken,
+      );
+    },
     {
-      headers: { Authorization: `Bearer ${host.token}` },
-      data: { claim_token: created.access_token },
+      inviteCode: created.gathering.invite_code,
+      claimToken: created.access_token,
     },
   );
-  expect(claimResponse.ok()).toBeTruthy();
+  const claimResponse = page.waitForResponse(
+    (response) =>
+      response.url().includes(`/api/gatherings/${created.gathering.id}/host/claim`) &&
+      response.request().method() === 'POST',
+  );
+  await page.goto(
+    `/menu/${created.gathering.invite_code}#host_claim=${encodeURIComponent(created.access_token)}`,
+  );
+  expect((await claimResponse).ok()).toBeTruthy();
+  await expect(page.locator('h1.menu-title')).toHaveText(created.gathering.title);
+  expect(
+    await page.evaluate(
+      (inviteCode) =>
+        window.localStorage.getItem(`letsorder:${inviteCode}:access_token`),
+      created.gathering.invite_code,
+    ),
+  ).toBeNull();
+  expect(await page.evaluate(() => window.location.hash)).toBe('');
 
-  await setAuth(page, host);
+  const participantsResponse = await request.get(
+    `/api/gatherings/${created.gathering.id}/participants`,
+    { headers: { Authorization: `Bearer ${host.token}` } },
+  );
+  expect(participantsResponse.ok()).toBeTruthy();
+  const participantsBody = await participantsResponse.json();
+  expect(participantsBody.participants).toHaveLength(1);
+  expect(participantsBody.participants[0]).toMatchObject({
+    id: host.participant?.id,
+    user_id: host.user.id,
+    role: 'host',
+  });
+
   await page.goto(`/host/${created.gathering.invite_code}`);
   await expect(page.getByRole('heading', { name: 'Gathering on track' })).toBeVisible();
   await expect(page.getByRole('link', { name: 'Enter menu' })).toBeVisible();

@@ -141,35 +141,67 @@ pub async fn claim_host(
             .await?;
 
     if let Some((participant_id,)) = existing_participant {
-        sqlx::query(
-            "UPDATE participants SET role = 'participant', access_token_hash = '', updated_at = ? WHERE id = ?",
-        )
-            .bind(Utc::now())
-            .bind(&host_id)
-            .execute(&mut *transaction)
-            .await?;
+        let participant_uuid = Uuid::parse_str(&participant_id).map_err(|error| {
+            AppError::Validation(format!("invalid participant id: {error}"))
+        })?;
+        let now = Utc::now();
         sqlx::query(
             "UPDATE participants SET role = 'host', display_name = ?, updated_at = ? WHERE id = ?",
         )
         .bind(&user.display_name)
-        .bind(Utc::now())
+        .bind(now)
         .bind(&participant_id)
         .execute(&mut *transaction)
         .await?;
-        transaction.commit().await?;
-        return get_participant_by_id(
-            pool,
-            Uuid::parse_str(&participant_id).map_err(|error| {
-                AppError::Validation(format!("invalid participant id: {error}"))
-            })?,
+
+        sqlx::query("UPDATE activity_logs SET actor_id = ? WHERE actor_id = ?")
+            .bind(&participant_id)
+            .bind(&host_id)
+            .execute(&mut *transaction)
+            .await?;
+
+        let delete_result = sqlx::query(
+            r#"
+            DELETE FROM participants
+            WHERE id = ?
+              AND gathering_id = ?
+              AND role = 'host'
+              AND user_id IS NULL
+              AND access_token_hash = ?
+            "#,
         )
-        .await;
+        .bind(&host_id)
+        .bind(gathering_id.to_string())
+        .bind(hash_host_claim_token(claim_token))
+        .execute(&mut *transaction)
+        .await?;
+        if delete_result.rows_affected() == 0 {
+            return Err(AppError::Conflict(serde_json::json!({
+                "error": "host claim token is invalid or already used"
+            })));
+        }
+
+        insert_activity_log_tx(
+            &mut transaction,
+            gathering_id,
+            Some(participant_uuid),
+            "host_claimed",
+            "participant",
+            Some(participant_uuid),
+            Some(serde_json::json!({ "consumed_host_participant_id": host_id }).to_string()),
+        )
+        .await?;
+
+        transaction.commit().await?;
+        return get_participant_by_id(pool, participant_uuid).await;
     }
 
+    let host_uuid = Uuid::parse_str(&host_id)
+        .map_err(|error| AppError::Validation(format!("invalid participant id: {error}")))?;
     let result = sqlx::query(
         r#"
         UPDATE participants
-        SET user_id = ?, display_name = ?, updated_at = ?
+        SET user_id = ?, display_name = ?, access_token_hash = '', updated_at = ?
         WHERE gathering_id = ?
           AND role = 'host'
           AND user_id IS NULL
@@ -190,13 +222,19 @@ pub async fn claim_host(
         })));
     }
 
-    transaction.commit().await?;
+    insert_activity_log_tx(
+        &mut transaction,
+        gathering_id,
+        Some(host_uuid),
+        "host_claimed",
+        "participant",
+        Some(host_uuid),
+        None,
+    )
+    .await?;
 
-    list_participants(pool, gathering_id)
-        .await?
-        .into_iter()
-        .find(|participant| participant.user_id == Some(user.id))
-        .ok_or(AppError::NotFound)
+    transaction.commit().await?;
+    get_participant_by_id(pool, host_uuid).await
 }
 
 fn hash_host_claim_token(token: &str) -> String {

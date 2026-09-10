@@ -811,7 +811,7 @@ async fn scheduled_locking_only_locks_oldest_unlocked_gatherings() {
 
 #[tokio::test]
 async fn host_claim_is_single_use_and_bound_to_authenticated_user() {
-    let (app, _) = test_app().await;
+    let (app, pool) = test_app().await;
     let admin_token = login_admin(&app).await;
     let gathering = create_gathering(
         &app,
@@ -839,6 +839,48 @@ async fn host_claim_is_single_use_and_bound_to_authenticated_user() {
         claim_body["participant"]["user_id"],
         host_user["user"]["id"]
     );
+
+    let participants: Vec<(String, Option<String>, String)> = sqlx::query_as(
+        "SELECT id, user_id, role FROM participants WHERE gathering_id = ? ORDER BY created_at",
+    )
+    .bind(gathering_id)
+    .fetch_all(&pool)
+    .await
+    .expect("participants should query");
+    assert_eq!(participants.len(), 1);
+    assert_eq!(
+        participants[0].0.as_str(),
+        host_user["participant"]["id"]
+            .as_str()
+            .expect("registered participant id")
+    );
+    assert_eq!(
+        participants[0].1.as_deref(),
+        host_user["user"]["id"].as_str()
+    );
+    assert_eq!(participants[0].2, "host");
+    assert!(participants.iter().all(|participant| participant.1.is_some()));
+
+    let gathering_created_actor: (Option<String>,) = sqlx::query_as(
+        "SELECT actor_id FROM activity_logs WHERE gathering_id = ? AND action = 'gathering_created'",
+    )
+    .bind(gathering_id)
+    .fetch_one(&pool)
+    .await
+    .expect("gathering creation activity should query");
+    assert_eq!(
+        gathering_created_actor.0.as_deref(),
+        host_user["participant"]["id"].as_str()
+    );
+
+    let host_claim_count: (i64,) = sqlx::query_as(
+        "SELECT COUNT(*) FROM activity_logs WHERE gathering_id = ? AND action = 'host_claimed'",
+    )
+    .bind(gathering_id)
+    .fetch_one(&pool)
+    .await
+    .expect("host claim activity should query");
+    assert_eq!(host_claim_count.0, 1);
 
     let (reused_status, _) = request_json(
         &app,
