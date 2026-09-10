@@ -17,7 +17,8 @@ use super::common::{
     insert_activity_log, insert_activity_log_tx, resource_dir,
 };
 
-const MAX_PHOTO_BYTES: usize = 8 * 1024 * 1024;
+pub const MAX_PHOTO_BYTES: usize = 8 * 1024 * 1024;
+pub const MAX_PHOTO_REQUEST_BYTES: usize = MAX_PHOTO_BYTES + 1024 * 1024;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum PhotoPersistenceStage {

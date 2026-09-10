@@ -95,6 +95,28 @@ async fn request_empty(
     (status, body)
 }
 
+fn multipart_photo_body(boundary: &str, file_size: usize) -> Vec<u8> {
+    const PNG_1X1: &[u8] = &[
+        0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x00, 0x00, 0x0d, 0x49, 0x48, 0x44,
+        0x52, 0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x01, 0x08, 0x04, 0x00, 0x00, 0x00, 0xb5,
+        0x1c, 0x0c, 0x02, 0x00, 0x00, 0x00, 0x0b, 0x49, 0x44, 0x41, 0x54, 0x78, 0xda, 0x63, 0x64,
+        0xf8, 0x0f, 0x00, 0x01, 0x05, 0x01, 0x01, 0x27, 0x18, 0xe3, 0x66, 0x00, 0x00, 0x00, 0x00,
+        0x49, 0x45, 0x4e, 0x44, 0xae, 0x42, 0x60, 0x82,
+    ];
+    assert!(file_size >= PNG_1X1.len());
+
+    let mut body = format!(
+        "--{boundary}\r\n\
+Content-Disposition: form-data; name=\"file\"; filename=\"boundary.png\"\r\n\
+Content-Type: image/png\r\n\r\n"
+    )
+    .into_bytes();
+    body.extend_from_slice(PNG_1X1);
+    body.resize(body.len() + file_size - PNG_1X1.len(), 0);
+    body.extend_from_slice(format!("\r\n--{boundary}--\r\n").as_bytes());
+    body
+}
+
 async fn login_admin(app: &Router) -> String {
     let (status, body) = request_json(
         app,
@@ -771,6 +793,95 @@ Content-Type: image/png\r\n\r\n"
     let (revoked_status, _) =
         request_empty(&app, Method::GET, "/api/auth/me", Some(&second_admin_token)).await;
     assert_eq!(revoked_status, StatusCode::UNAUTHORIZED);
+}
+
+#[tokio::test]
+async fn photo_upload_enforces_the_eight_mib_file_boundary() {
+    let (app, _) = test_app().await;
+    let admin_token = login_admin(&app).await;
+    let gathering = create_gathering(
+        &app,
+        &admin_token,
+        "Photo size boundary",
+        "2099-07-06T12:00:00Z",
+    )
+    .await;
+    let gathering_id = gathering["id"].as_str().expect("gathering id");
+    let user = register_user(&app, "Photo Boundary Tester", gathering_id).await;
+    let user_token = user["token"].as_str().expect("user token");
+    let (lock_status, _) = request_empty(
+        &app,
+        Method::POST,
+        &format!("/api/gatherings/{gathering_id}/lock"),
+        Some(&admin_token),
+    )
+    .await;
+    assert_eq!(lock_status, StatusCode::OK);
+
+    let max_file_size = gathering_service::MAX_PHOTO_BYTES;
+    for (label, file_size, expected_status) in [
+        ("below", max_file_size - 1, StatusCode::OK),
+        ("at", max_file_size, StatusCode::OK),
+        ("above", max_file_size + 1, StatusCode::BAD_REQUEST),
+    ] {
+        let boundary = format!("letsorder-photo-{label}");
+        let response = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method(Method::POST)
+                    .uri(format!("/api/gatherings/{gathering_id}/photos"))
+                    .header(header::AUTHORIZATION, format!("Bearer {user_token}"))
+                    .header(
+                        header::CONTENT_TYPE,
+                        format!("multipart/form-data; boundary={boundary}"),
+                    )
+                    .body(Body::from(multipart_photo_body(&boundary, file_size)))
+                    .expect("boundary upload request should build"),
+            )
+            .await
+            .expect("boundary upload request should complete");
+        assert_eq!(response.status(), expected_status, "{label} boundary");
+
+        if expected_status == StatusCode::OK {
+            let body: Value = serde_json::from_slice(
+                &to_bytes(response.into_body(), usize::MAX)
+                    .await
+                    .expect("upload response body should read"),
+            )
+            .expect("upload response should be json");
+            let photo_id = body["photo"]["id"].as_str().expect("photo id");
+            let (delete_status, _) = request_empty(
+                &app,
+                Method::DELETE,
+                &format!("/api/photos/{photo_id}"),
+                Some(&admin_token),
+            )
+            .await;
+            assert_eq!(delete_status, StatusCode::OK);
+        }
+    }
+
+    let boundary = "letsorder-photo-request-limit";
+    let oversized_request = app
+        .oneshot(
+            Request::builder()
+                .method(Method::POST)
+                .uri(format!("/api/gatherings/{gathering_id}/photos"))
+                .header(header::AUTHORIZATION, format!("Bearer {user_token}"))
+                .header(
+                    header::CONTENT_TYPE,
+                    format!("multipart/form-data; boundary={boundary}"),
+                )
+                .body(Body::from(multipart_photo_body(
+                    boundary,
+                    gathering_service::MAX_PHOTO_REQUEST_BYTES,
+                )))
+                .expect("oversized upload request should build"),
+        )
+        .await
+        .expect("oversized upload request should complete");
+    assert_eq!(oversized_request.status(), StatusCode::PAYLOAD_TOO_LARGE);
 }
 
 #[tokio::test]

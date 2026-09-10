@@ -1,7 +1,7 @@
 use axum::{
     Json, Router,
     body::Body,
-    extract::{Multipart, Path, State},
+    extract::{DefaultBodyLimit, Multipart, Path, State},
     http::{HeaderMap, header},
     response::{IntoResponse, Response},
     routing::{get, patch, post},
@@ -43,7 +43,11 @@ pub fn router() -> Router<AppState> {
         )
         .route(
             "/{gathering_id}/photos",
-            get(list_photos).post(upload_photo),
+            get(list_photos)
+                .post(upload_photo)
+                .layer(DefaultBodyLimit::max(
+                    gathering_service::MAX_PHOTO_REQUEST_BYTES,
+                )),
         )
         .route(
             "/{gathering_id}/menu-items",
