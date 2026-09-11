@@ -1,4 +1,4 @@
-import type { FormEvent, RefObject } from 'react';
+import type { FormEvent } from 'react';
 import type { DishRecommendation, MenuItem } from '../types/menu';
 
 const categoryOptions = [
@@ -21,33 +21,42 @@ const unitOptions = [
   'bags',
 ];
 
+export interface DishEditorDraft {
+  name: string;
+  category: string;
+  quantity: string;
+  unit: string;
+  status: MenuItem['status'];
+  ownerName: string;
+  referenceUrl: string;
+  note: string;
+}
+
 interface DishEditorModalProps {
   chefRecommendations: DishRecommendation[];
+  draft: DishEditorDraft;
   editingItem: MenuItem | null;
-  formRef: RefObject<HTMLFormElement | null>;
   isLoadingRecommendations: boolean;
   isSaving: boolean;
   ownerOptions: string[];
   saveError: string | null;
-  selectedChef: string;
   onApplyRecommendation: (item: DishRecommendation) => void;
   onClose: () => void;
-  onSelectedChefChange: (value: string) => void;
+  onDraftChange: (changes: Partial<DishEditorDraft>) => void;
   onSubmit: (event: FormEvent<HTMLFormElement>) => void;
 }
 
 export default function DishEditorModal({
   chefRecommendations,
+  draft,
   editingItem,
-  formRef,
   isLoadingRecommendations,
   isSaving,
   ownerOptions,
   saveError,
-  selectedChef,
   onApplyRecommendation,
   onClose,
-  onSelectedChefChange,
+  onDraftChange,
   onSubmit,
 }: DishEditorModalProps) {
   const isEditing = Boolean(editingItem);
@@ -56,7 +65,6 @@ export default function DishEditorModal({
   return (
     <div className="modal-overlay" role="presentation" onClick={onClose}>
       <form
-        ref={formRef}
         aria-modal="true"
         className="dish-editor-modal dish-editor-with-recommendations"
         role="dialog"
@@ -77,20 +85,20 @@ export default function DishEditorModal({
         <label>
           Dish name
           <input
-            key={`name-${editingItem?.id ?? 'new'}`}
             autoFocus
             name="name"
             placeholder="Crispy tofu"
-            defaultValue={editingItem?.name ?? ''}
+            value={draft.name}
+            onChange={(event) => onDraftChange({ name: event.target.value })}
           />
         </label>
 
         <label>
           Category
           <select
-            key={`category-${editingItem?.id ?? 'new'}`}
             name="category"
-            defaultValue={editingItem?.category ?? 'Main'}
+            value={draft.category}
+            onChange={(event) => onDraftChange({ category: event.target.value })}
           >
             {categoryOptions.map((category) => (
               <option key={category} value={category}>
@@ -104,18 +112,18 @@ export default function DishEditorModal({
           <label>
             Qty
             <input
-              key={`quantity-${editingItem?.id ?? 'new'}`}
               name="quantity"
               placeholder="1"
-              defaultValue={editingItem?.quantity ?? 1}
+              value={draft.quantity}
+              onChange={(event) => onDraftChange({ quantity: event.target.value })}
             />
           </label>
           <label>
             Unit
             <select
-              key={`unit-${editingItem?.id ?? 'new'}`}
               name="unit"
-              defaultValue={editingItem?.unit ?? 'plates'}
+              value={draft.unit}
+              onChange={(event) => onDraftChange({ unit: event.target.value })}
             >
               {unitOptions.map((unit) => (
                 <option key={unit} value={unit}>
@@ -129,9 +137,11 @@ export default function DishEditorModal({
         <label>
           Status
           <select
-            key={`status-${editingItem?.id ?? 'new'}`}
             name="status"
-            defaultValue={editingItem?.status ?? 'planned'}
+            value={draft.status}
+            onChange={(event) =>
+              onDraftChange({ status: event.target.value as MenuItem['status'] })
+            }
           >
             <option value="planned">Planned</option>
             <option value="prepared">Prepared</option>
@@ -143,10 +153,9 @@ export default function DishEditorModal({
         <label>
           Chef
           <select
-            key={`owner-${editingItem?.id ?? 'new'}`}
             name="owner_name"
-            value={selectedChef}
-            onChange={(event) => onSelectedChefChange(event.target.value)}
+            value={draft.ownerName}
+            onChange={(event) => onDraftChange({ ownerName: event.target.value })}
           >
             {ownerOptions.map((owner) => (
               <option key={owner} value={owner}>
@@ -159,20 +168,22 @@ export default function DishEditorModal({
         <label>
           Reference link
           <input
-            key={`reference-${editingItem?.id ?? 'new'}`}
             name="reference_url"
             placeholder="Paste a link or share text"
-            defaultValue={editingItem?.reference_url ?? ''}
+            value={draft.referenceUrl}
+            onChange={(event) =>
+              onDraftChange({ referenceUrl: event.target.value })
+            }
           />
         </label>
 
         <label>
           Notes
           <textarea
-            key={`note-${editingItem?.id ?? 'new'}`}
             name="note"
             placeholder="Any prep details?"
-            defaultValue={editingItem?.note ?? ''}
+            value={draft.note}
+            onChange={(event) => onDraftChange({ note: event.target.value })}
           />
         </label>
 
@@ -189,7 +200,7 @@ export default function DishEditorModal({
 
         <aside className="dish-recommendations">
           <p className="card-kicker">Recommend</p>
-          <h3>{selectedChef ? `${selectedChef}'s dishes` : 'Choose a Chef'}</h3>
+          <h3>{draft.ownerName ? `${draft.ownerName}'s dishes` : 'Choose a Chef'}</h3>
           {isLoadingRecommendations ? (
             <p className="empty-panel-note">Loading recommendations...</p>
           ) : chefRecommendations.length > 0 ? (

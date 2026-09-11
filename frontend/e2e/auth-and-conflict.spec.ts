@@ -142,13 +142,26 @@ test('dish editor shows conflict dialog for stale edits', async ({ page, request
     headers: { Authorization: `Bearer ${user.token}` },
     data: {
       updated_by: participantId,
+      name: 'Server noodles',
+      category: 'Vegetables',
       quantity: 2,
+      unit: 'cups',
+      owner_name: 'Remote Chef',
+      reference_url: 'https://example.com/server-noodles',
+      note: 'Latest server note',
+      status: 'prepared',
       expected_revision: menuItem.revision,
     },
   });
   expect(concurrentUpdate.ok()).toBeTruthy();
 
+  await page.getByLabel('Dish name').fill('Stale noodles');
+  await page.getByLabel('Category').selectOption('Dessert');
   await page.getByLabel('Qty').fill('3');
+  await page.getByLabel('Unit').selectOption('boxes');
+  await page.getByLabel('Status').selectOption('done');
+  await page.getByLabel('Reference link').fill('https://example.com/stale');
+  await page.getByLabel('Notes').fill('Stale local note');
   await page.getByRole('button', { name: 'Save changes' }).click();
 
   await expect(page.getByText('Conflict detected')).toBeVisible();
@@ -158,6 +171,16 @@ test('dish editor shows conflict dialog for stale edits', async ({ page, request
 
   await page.getByRole('button', { name: 'Use latest' }).click();
   await expect(page.getByText('Loaded the latest dish. Review it, then save again if needed.')).toBeVisible();
+  await expect(page.getByLabel('Dish name')).toHaveValue('Server noodles');
+  await expect(page.getByLabel('Category')).toHaveValue('Vegetables');
+  await expect(page.getByLabel('Qty')).toHaveValue('2');
+  await expect(page.getByLabel('Unit')).toHaveValue('cups');
+  await expect(page.getByLabel('Status')).toHaveValue('prepared');
+  await expect(page.getByLabel('Chef')).toHaveValue('Remote Chef');
+  await expect(page.getByLabel('Reference link')).toHaveValue(
+    'https://example.com/server-noodles',
+  );
+  await expect(page.getByLabel('Notes')).toHaveValue('Latest server note');
 });
 
 test('remote menu edits and locking refresh another browser', async ({

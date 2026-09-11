@@ -1,4 +1,4 @@
-import { FormEvent, useEffect, useMemo, useRef, useState } from 'react';
+import { FormEvent, useEffect, useMemo, useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useLocation, useNavigate, useParams } from 'react-router-dom';
 import {
@@ -22,7 +22,9 @@ import { ApiError } from '../api/client';
 import { queryKeys } from '../api/queryKeys';
 import ConflictModal from '../components/ConflictModal';
 import DishCard from '../components/DishCard';
-import DishEditorModal from '../components/DishEditorModal';
+import DishEditorModal, {
+  type DishEditorDraft,
+} from '../components/DishEditorModal';
 import GatheringSummary from '../components/GatheringSummary';
 import JoinMenuModal from '../components/JoinMenuModal';
 import MenuFilters from '../components/MenuFilters';
@@ -47,8 +49,8 @@ interface MenuItemConflict {
 const EMPTY_PARTICIPANTS: Participant[] = [];
 const EMPTY_MENU_ITEMS: MenuItem[] = [];
 
-function normalizeReferenceUrl(value: FormDataEntryValue | null) {
-  const text = String(value ?? '').trim();
+function normalizeReferenceUrl(value: string) {
+  const text = value.trim();
   const url = text
     .split(/\s+/)
     .map((part) => part.replace(/[，,。.!！?？）)】\]]+$/u, ''))
@@ -58,22 +60,38 @@ function normalizeReferenceUrl(value: FormDataEntryValue | null) {
 }
 
 function buildUpdatePayload(
-  formData: FormData,
+  draft: DishEditorDraft,
   participantId: string,
   currentUser: string,
   expectedRevision: number,
 ): UpdateMenuItemPayload {
   return {
     updated_by: participantId,
-    name: String(formData.get('name') ?? '').trim(),
-    category: String(formData.get('category') ?? '').trim(),
-    quantity: Number(formData.get('quantity') || 1),
-    unit: String(formData.get('unit') ?? '').trim(),
-    owner_name: String(formData.get('owner_name') ?? '').trim() || currentUser,
-    reference_url: normalizeReferenceUrl(formData.get('reference_url')),
-    note: String(formData.get('note') ?? '').trim(),
-    status: String(formData.get('status') ?? 'planned') as MenuItemStatus,
+    name: draft.name.trim(),
+    category: draft.category.trim(),
+    quantity: Number(draft.quantity || 1),
+    unit: draft.unit.trim(),
+    owner_name: draft.ownerName.trim() || currentUser,
+    reference_url: normalizeReferenceUrl(draft.referenceUrl),
+    note: draft.note.trim(),
+    status: draft.status,
     expected_revision: expectedRevision,
+  };
+}
+
+function createEditorDraft(
+  item: MenuItem | null,
+  defaultOwner: string,
+): DishEditorDraft {
+  return {
+    name: item?.name ?? '',
+    category: item?.category ?? 'Main',
+    quantity: String(item?.quantity ?? 1),
+    unit: item?.unit ?? 'plates',
+    status: item?.status ?? 'planned',
+    ownerName: item?.owner_name ?? defaultOwner,
+    referenceUrl: item?.reference_url ?? '',
+    note: item?.note ?? '',
   };
 }
 
@@ -82,10 +100,11 @@ export default function GatheringPage() {
   const location = useLocation();
   const navigate = useNavigate();
   const queryClient = useQueryClient();
-  const dishEditorFormRef = useRef<HTMLFormElement | null>(null);
   const [editingItem, setEditingItem] = useState<MenuItem | null>(null);
   const [isEditorOpen, setIsEditorOpen] = useState(false);
-  const [selectedChef, setSelectedChef] = useState(() => getCookieUser());
+  const [editorDraft, setEditorDraft] = useState<DishEditorDraft>(() =>
+    createEditorDraft(null, getCookieUser()),
+  );
   const [chefRecommendations, setChefRecommendations] = useState<DishRecommendation[]>([]);
   const [isLoadingRecommendations, setIsLoadingRecommendations] = useState(false);
   const [gatheringSession, setGatheringSession] = useState<{
@@ -174,7 +193,7 @@ export default function GatheringPage() {
       const name = user?.display_name ?? '';
       setCurrentUser(name);
       setDisplayName(name);
-      setSelectedChef(name);
+      setEditorDraft((draft) => ({ ...draft, ownerName: name }));
       setParticipantId(null);
     }
 
@@ -280,7 +299,7 @@ export default function GatheringPage() {
   }, [currentGathering?.is_locked, inviteCode, isReviewReturn, navigate]);
 
   useEffect(() => {
-    const chefName = selectedChef.trim();
+    const chefName = editorDraft.ownerName.trim();
     if (!isEditorOpen || !chefName) {
       setChefRecommendations([]);
       setIsLoadingRecommendations(false);
@@ -313,7 +332,7 @@ export default function GatheringPage() {
     return () => {
       ignore = true;
     };
-  }, [isEditorOpen, selectedChef]);
+  }, [editorDraft.ownerName, isEditorOpen]);
 
   const ownerOptions = useMemo(() => {
     const names = new Set(
@@ -327,12 +346,12 @@ export default function GatheringPage() {
       names.add(currentUser);
     }
 
-    if (editingItem?.owner_name && editingItem.owner_name !== 'suite-admin') {
-      names.add(editingItem.owner_name);
+    if (editorDraft.ownerName && editorDraft.ownerName !== 'suite-admin') {
+      names.add(editorDraft.ownerName);
     }
 
     return [...names];
-  }, [currentUser, editingItem?.owner_name, participants]);
+  }, [currentUser, editorDraft.ownerName, participants]);
 
   async function handleJoinMenu(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -391,7 +410,7 @@ export default function GatheringPage() {
     }
 
     setEditingItem(null);
-    setSelectedChef(currentUser);
+    setEditorDraft(createEditorDraft(null, currentUser));
     setSaveError(null);
     setIsEditorOpen(true);
   }
@@ -402,7 +421,7 @@ export default function GatheringPage() {
     }
 
     setEditingItem(item);
-    setSelectedChef(item.owner_name ?? currentUser);
+    setEditorDraft(createEditorDraft(item, currentUser));
     setSaveError(null);
     setIsEditorOpen(true);
   }
@@ -413,25 +432,17 @@ export default function GatheringPage() {
     setConflict(null);
   }
 
-  function fillInput(name: string, value: string | number | null | undefined) {
-    const field = dishEditorFormRef.current?.elements.namedItem(name);
-    if (
-      field instanceof HTMLInputElement ||
-      field instanceof HTMLSelectElement ||
-      field instanceof HTMLTextAreaElement
-    ) {
-      field.value = String(value ?? '');
-    }
-  }
-
   function applyRecommendation(item: DishRecommendation) {
-    fillInput('name', item.name);
-    fillInput('category', item.category ?? 'Main');
-    fillInput('quantity', item.quantity);
-    fillInput('unit', item.unit ?? 'plates');
-    fillInput('reference_url', item.reference_url ?? '');
-    fillInput('note', item.note ?? '');
-    fillInput('status', 'planned');
+    setEditorDraft((draft) => ({
+      ...draft,
+      name: item.name,
+      category: item.category ?? 'Main',
+      quantity: String(item.quantity),
+      unit: item.unit ?? 'plates',
+      referenceUrl: item.reference_url ?? '',
+      note: item.note ?? '',
+      status: 'planned',
+    }));
   }
 
   function cacheMenuItem(menuItem: MenuItem) {
@@ -461,8 +472,7 @@ export default function GatheringPage() {
   async function handleSaveMenuItem(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
 
-    const formData = new FormData(event.currentTarget);
-    const name = String(formData.get('name') ?? '').trim();
+    const name = editorDraft.name.trim();
 
     if (!name) {
       setSaveError('Dish name is required.');
@@ -479,7 +489,7 @@ export default function GatheringPage() {
 
       if (editingItem) {
         const pendingPayload = buildUpdatePayload(
-          formData,
+          editorDraft,
           participantId,
           currentUser,
           editingItem.revision,
@@ -491,14 +501,13 @@ export default function GatheringPage() {
         const response = await createMenuItem(gatheringId, {
           created_by: participantId,
           name,
-          category: String(formData.get('category') ?? '').trim(),
-          quantity: Number(formData.get('quantity') || 1),
-          unit: String(formData.get('unit') ?? '').trim(),
-          owner_name:
-            String(formData.get('owner_name') ?? '').trim() || currentUser,
-          reference_url: normalizeReferenceUrl(formData.get('reference_url')),
-          note: String(formData.get('note') ?? '').trim(),
-          status: String(formData.get('status') ?? 'planned') as MenuItemStatus,
+          category: editorDraft.category.trim(),
+          quantity: Number(editorDraft.quantity || 1),
+          unit: editorDraft.unit.trim(),
+          owner_name: editorDraft.ownerName.trim() || currentUser,
+          reference_url: normalizeReferenceUrl(editorDraft.referenceUrl),
+          note: editorDraft.note.trim(),
+          status: editorDraft.status,
         });
 
         cacheMenuItem(response.menu_item);
@@ -512,7 +521,7 @@ export default function GatheringPage() {
           setConflict({
             latestItem: body.latest_menu_item,
             pendingPayload: buildUpdatePayload(
-              formData,
+              editorDraft,
               participantId,
               currentUser,
               body.latest_menu_item.revision,
@@ -537,7 +546,7 @@ export default function GatheringPage() {
     }
 
     setEditingItem(conflict.latestItem);
-    setSelectedChef(conflict.latestItem.owner_name ?? currentUser);
+    setEditorDraft(createEditorDraft(conflict.latestItem, currentUser));
     setConflict(null);
     setSaveError('Loaded the latest dish. Review it, then save again if needed.');
   }
@@ -667,16 +676,17 @@ export default function GatheringPage() {
       {isEditorOpen ? (
         <DishEditorModal
           chefRecommendations={chefRecommendations}
+          draft={editorDraft}
           editingItem={editingItem}
-          formRef={dishEditorFormRef}
           isLoadingRecommendations={isLoadingRecommendations}
           isSaving={isSaving}
           ownerOptions={ownerOptions}
           saveError={saveError}
-          selectedChef={selectedChef}
           onApplyRecommendation={applyRecommendation}
           onClose={closeEditor}
-          onSelectedChefChange={setSelectedChef}
+          onDraftChange={(changes) =>
+            setEditorDraft((draft) => ({ ...draft, ...changes }))
+          }
           onSubmit={handleSaveMenuItem}
         />
       ) : null}
