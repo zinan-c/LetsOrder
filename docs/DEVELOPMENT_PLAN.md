@@ -36,7 +36,7 @@ Goals:
 | Accounts and sessions | Registration, login, logout, 48-hour sessions, Argon2, and legacy upgrade |
 | Login protection | Process-local five-failure/60-second username throttling |
 | Gatherings | Create, join, lock, reopen, archive, and automatic expiry |
-| Host ownership | One-time claim token, atomic binding, and backend Host authorization |
+| Host ownership | One-time claim token, atomic binding, and aligned frontend/backend Host management |
 | Menu collaboration | Create, edit, cancel, status, Chef, links, and revision conflicts |
 | Ratings and recommendations | Post-lock ratings and access-scoped historical recommendations |
 | Photos | Post-lock upload, decoding checks, protected reads, and Admin maintenance |
@@ -50,10 +50,6 @@ Goals:
 - The main body of `CODE_REVIEW.md` still describes an older revision, although
   later sections record completed work. It should be archived or rewritten as a
   current snapshot.
-- Parts of README do not clearly distinguish Admin frontend capabilities from
-  Host capabilities.
-- The main Host Dashboard management controls are still visible only to Admin,
-  while the backend authorizes claimed Hosts.
 - Login throttling, broadcast, and cleanup jobs are single-process facilities.
 - Session tokens are stored in plaintext in the database and in browser
   `localStorage`.
@@ -81,6 +77,9 @@ Priority: P1
 Estimate: 1-2 person-days
 
 Goal: Align code, product authorization, and project documentation.
+
+Decision: a claimed Host manages the deadline, locking, and archiving for their
+own gathering; Admin retains the same capabilities globally.
 
 Tasks:
 
@@ -136,6 +135,8 @@ Acceptance criteria:
 ### Milestone 2 - Host and Permission Experience
 
 Priority: P1
+
+Status: Completed on 2026-09-11.
 
 Estimate: 2-4 person-days
 

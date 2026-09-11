@@ -109,10 +109,12 @@ The project can start with npm. If SQLx migrations are used from the command lin
 ### Admin and Host Tools
 
 - System admin username: `suite-admin`; configure the password with `LETSORDER_ADMIN_PASSWORD` for deployments.
+- Claimed Hosts can manage their own gathering; Admin can manage every gathering.
 - View participants.
 - Edit gathering metadata.
 - Extend or shorten the menu expiration time.
 - Manually lock the menu.
+- Archive the gathering from the On Track page.
 - Review activity logs.
 - Receive live refresh events over WebSocket when gathering data changes.
 
@@ -130,11 +132,11 @@ The project can start with npm. If SQLx migrations are used from the command lin
 | Invite and join flow | Done | Users log in or register on first entry, then join idempotently by account and gathering. |
 | Token auth | Done | Local bearer tokens expire after 48 hours and can be revoked by logout. |
 | Menu collaboration | Done | Add/edit dishes, status updates, Chef assignment, category/status filters, reference links, and dish recommendations are implemented. |
-| Menu locking | Done | Admin lock, deadline updates, review redirect, and the 10-minute expired-gathering lock job are implemented. |
+| Menu locking | Done | Admin and claimed Host lock/deadline controls, review redirect, and the 10-minute expired-gathering lock job are implemented. |
 | Participants and activity | Done | Real participant lists and field-level activity logs are shown on the host/on-track page. |
 | Realtime refresh | Done | WebSocket refresh events invalidate gathering, menu, participant, activity, and photo queries. |
 | Review and photos | Done | Review page, real uploads, photo titles, and admin-only photo title/delete controls are implemented. |
-| Admin controls | Done | Archive/delete, lock, deadline update, and photo management are protected for admin users. |
+| Management controls | Done | Admin and claimed Hosts can update deadlines, lock, and archive; photo metadata management remains Admin-only. |
 | Account settings | Done | Users can update display name/password and log out from `Setting`. |
 | Local dev scripts | Done | Dev startup clears local DB data, restarts stale servers, and runs backend/frontend together. |
 
@@ -506,7 +508,7 @@ The Playwright suite starts the Rust backend and Vite frontend automatically, th
 - Voting or emoji reactions for menu items.
 - Dish templates or reusable gathering presets.
 - Calendar reminders before the menu lock deadline.
-- Stronger host delegation beyond the fixed system admin.
+- Multi-Host delegation beyond the current single claimed Host.
 - Production object storage for photo uploads, such as S3-compatible storage or Cloudflare R2.
 - Realtime presence indicators, such as who is currently viewing or editing the same gathering.
 - Export or print views for the final menu and photo memories.

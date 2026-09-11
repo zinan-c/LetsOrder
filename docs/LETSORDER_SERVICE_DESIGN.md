@@ -225,10 +225,10 @@ Rules:
 | Host | Participant rights plus gathering deadline, lock, and archive APIs |
 | Admin | Create and manage gatherings, users, and photo metadata globally |
 
-The frontend currently shows the main management controls only to
-administrators. Host authorization exists in the backend. The product should
-explicitly decide whether the full management controls should also be exposed to
-claimed Hosts.
+The On Track page derives management capability from the authenticated user's
+ID and their bound `host` participant role. Claimed Hosts and administrators can
+update the deadline, lock, and archive; ordinary participants can view the page
+without seeing management actions.
 
 ### 8.3 Host Claim Flow
 
@@ -506,7 +506,8 @@ The current suite includes:
   concurrent joining, username allocation, menu conflicts, recommendation
   isolation, photo access, state transitions, WebSocket tickets, and CORS.
 - Playwright coverage for unauthenticated route protection, menu conflicts,
-  Host page boundaries, and unavailable gathering states.
+  Admin/Host/Participant management boundaries, protected photos, realtime
+  collaboration, and unavailable gathering states.
 - Rust formatting, Clippy, TypeScript compilation, frontend build, and ESLint
   quality gates.
 
@@ -532,9 +533,7 @@ New work should include:
    Public deployment should add client IP and proxy-layer protection.
 6. **Health semantics:** The health endpoint does not check database or
    filesystem readiness.
-7. **Host frontend capability:** The backend authorizes Hosts, but the product
-   must decide which management controls to expose in the UI.
-8. **Audit lifecycle:** Activity logs do not have retention, archival, or privacy
+7. **Audit lifecycle:** Activity logs do not have retention, archival, or privacy
    deletion policies.
 
 Planned work is tracked in `docs/DEVELOPMENT_PLAN.md`.

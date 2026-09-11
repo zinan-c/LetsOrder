@@ -1015,6 +1015,20 @@ async fn host_claim_is_single_use_and_bound_to_authenticated_user() {
     .await;
     assert_eq!(other_claim_status, StatusCode::CONFLICT);
 
+    let (deadline_status, deadline_body) = request_json(
+        &app,
+        Method::PATCH,
+        &format!("/api/gatherings/{gathering_id}"),
+        Some(host_token),
+        json!({ "expires_at": "2099-08-06T12:00:00Z" }),
+    )
+    .await;
+    assert_eq!(deadline_status, StatusCode::OK);
+    assert_eq!(
+        deadline_body["gathering"]["expires_at"],
+        "2099-08-06T12:00:00Z"
+    );
+
     let (lock_status, _) = request_empty(
         &app,
         Method::POST,
@@ -1023,6 +1037,16 @@ async fn host_claim_is_single_use_and_bound_to_authenticated_user() {
     )
     .await;
     assert_eq!(lock_status, StatusCode::OK);
+
+    let (archive_status, archive_body) = request_empty(
+        &app,
+        Method::DELETE,
+        &format!("/api/gatherings/{gathering_id}"),
+        Some(host_token),
+    )
+    .await;
+    assert_eq!(archive_status, StatusCode::OK);
+    assert_eq!(archive_body["gathering"]["status"], "archived");
 }
 
 #[tokio::test]

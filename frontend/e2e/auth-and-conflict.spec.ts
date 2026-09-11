@@ -307,7 +307,7 @@ test('authorized participant renders a protected photo while an unrelated accoun
   expect(deniedResponse.status()).toBe(403);
 });
 
-test('claimed host can open On Track without exposing admin deadline controls', async ({
+test('claimed host can update the deadline, lock, and archive from On Track', async ({
   page,
   request,
 }) => {
@@ -366,7 +366,67 @@ test('claimed host can open On Track without exposing admin deadline controls', 
   await page.goto(`/host/${created.gathering.invite_code}`);
   await expect(page.getByRole('heading', { name: 'Gathering on track' })).toBeVisible();
   await expect(page.getByRole('link', { name: 'Enter menu' })).toBeVisible();
-  await expect(page.getByText('Menu editing deadline')).not.toBeVisible();
+  await expect(page.getByLabel('Menu editing deadline')).toBeVisible();
+
+  await page.getByLabel('Menu editing deadline').fill('2099-08-15T12:00');
+  const deadlineResponse = page.waitForResponse(
+    (response) =>
+      response.url().endsWith(`/api/gatherings/${created.gathering.id}`) &&
+      response.request().method() === 'PATCH',
+  );
+  await page.getByRole('button', { name: 'Update deadline' }).click();
+  expect((await deadlineResponse).ok()).toBeTruthy();
+
+  const lockResponse = page.waitForResponse(
+    (response) =>
+      response.url().endsWith(`/api/gatherings/${created.gathering.id}/lock`) &&
+      response.request().method() === 'POST',
+  );
+  await page.getByRole('button', { name: 'Lock menu now' }).click();
+  expect((await lockResponse).ok()).toBeTruthy();
+
+  page.once('dialog', (dialog) => void dialog.accept());
+  const archiveResponse = page.waitForResponse(
+    (response) =>
+      response.url().endsWith(`/api/gatherings/${created.gathering.id}`) &&
+      response.request().method() === 'DELETE',
+  );
+  await page.getByRole('button', { name: 'Archive gathering' }).click();
+  expect((await archiveResponse).ok()).toBeTruthy();
+  await expect(page).toHaveURL('/menus');
+});
+
+test('admin sees gathering management controls on On Track', async ({
+  page,
+  request,
+}) => {
+  const admin = await loginAdmin(request);
+  const gathering = await createGathering(request, admin.token);
+  await setAuth(page, admin);
+  await page.goto(`/host/${gathering.invite_code}`);
+
+  await expect(page.getByLabel('Menu editing deadline')).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Update deadline' })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Lock menu now' })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Archive gathering' })).toBeVisible();
+});
+
+test('participant can view On Track without management controls', async ({
+  page,
+  request,
+}) => {
+  const admin = await loginAdmin(request);
+  const gathering = await createGathering(request, admin.token);
+  const displayName = `On Track Participant ${Date.now()}`;
+  const participant = await registerUser(request, displayName, gathering.id);
+  await setAuth(page, participant);
+  await page.goto(`/host/${gathering.invite_code}`);
+
+  await expect(page.locator('.participant-list').getByText(displayName)).toBeVisible();
+  await expect(page.getByLabel('Menu editing deadline')).not.toBeVisible();
+  await expect(page.getByRole('button', { name: 'Update deadline' })).not.toBeVisible();
+  await expect(page.getByRole('button', { name: 'Lock menu now' })).not.toBeVisible();
+  await expect(page.getByRole('button', { name: 'Archive gathering' })).not.toBeVisible();
 });
 
 test('authenticated users see a useful error state for an unavailable gathering', async ({

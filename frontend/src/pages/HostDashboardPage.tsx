@@ -1,7 +1,8 @@
 import { useEffect, useState, type ReactNode } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { Link, useParams } from 'react-router-dom';
+import { Link, useNavigate, useParams } from 'react-router-dom';
 import {
+  deleteGathering,
   getGatheringByInviteCode,
   listActivityLogs,
   listParticipants,
@@ -184,6 +185,7 @@ function formatAction(log: ActivityLog) {
 
 export default function HostDashboardPage() {
   const { inviteCode } = useParams();
+  const navigate = useNavigate();
   const queryClient = useQueryClient();
   const [showAllParticipants, setShowAllParticipants] = useState(false);
   const [showAllActivity, setShowAllActivity] = useState(false);
@@ -199,7 +201,8 @@ export default function HostDashboardPage() {
   const hostClaimUrl = hostClaimToken
     ? `${inviteUrl}#host_claim=${encodeURIComponent(hostClaimToken)}`
     : null;
-  const isAdmin = authVersion >= 0 && getCurrentUser()?.role === 'admin';
+  const currentUser = authVersion >= 0 ? getCurrentUser() : null;
+  const isAdmin = currentUser?.role === 'admin';
 
   function showButtonFeedback(feedback: 'copy' | 'deadline' | 'lock') {
     setButtonFeedback(feedback);
@@ -227,6 +230,12 @@ export default function HostDashboardPage() {
     enabled: Boolean(gathering?.id),
     retry: false,
   });
+  const participants = participantsQuery.data?.participants ?? [];
+  const currentParticipant = participants.find(
+    (participant) => participant.user_id === currentUser?.id,
+  );
+  const canManageGathering =
+    isAdmin || currentParticipant?.role === 'host';
 
   const lockMutation = useMutation({
     mutationFn: () => lockGathering(gathering?.id ?? ''),
@@ -276,6 +285,18 @@ export default function HostDashboardPage() {
     },
   });
 
+  const archiveMutation = useMutation({
+    mutationFn: () => deleteGathering(gathering?.id ?? ''),
+    onSuccess: async (response) => {
+      queryClient.setQueryData(
+        queryKeys.gatheringByInviteCode(inviteCode),
+        response,
+      );
+      await queryClient.invalidateQueries({ queryKey: queryKeys.gatherings });
+      navigate('/menus', { replace: true });
+    },
+  });
+
   useEffect(() => {
     setDeadline(toDateTimeLocalValue(gathering?.expires_at));
   }, [gathering?.expires_at]);
@@ -300,7 +321,6 @@ export default function HostDashboardPage() {
     return <PageCard eyebrow="On Track" title="Gathering unavailable" description="This gathering could not be loaded. Check the invitation or try again later." />;
   }
 
-  const participants = participantsQuery.data?.participants ?? [];
   const recentParticipants = participants.slice(0, 4);
   const activityLogs = activityQuery.data?.activity_logs ?? [];
   const recentActivityLogs = activityLogs.slice(0, 4);
@@ -311,6 +331,17 @@ export default function HostDashboardPage() {
       showButtonFeedback('copy');
     } catch {
       return;
+    }
+  }
+
+  function handleArchive() {
+    if (
+      gathering &&
+      window.confirm(
+        `Archive "${gathering.title}"? This removes it from active menus.`,
+      )
+    ) {
+      archiveMutation.mutate();
     }
   }
 
@@ -346,7 +377,7 @@ export default function HostDashboardPage() {
           </div>
         </div>
 
-        {isAdmin ? (
+        {canManageGathering ? (
           <>
             <div className="control-grid">
               <label>
@@ -395,12 +426,31 @@ export default function HostDashboardPage() {
                   <span className="button-feedback">Already locked</span>
                 ) : null}
               </span>
+              <span className="button-feedback-wrap">
+                <button
+                  className="danger-button"
+                  disabled={
+                    gathering.status === 'archived' || archiveMutation.isPending
+                  }
+                  type="button"
+                  onClick={handleArchive}
+                >
+                  {gathering.status === 'archived'
+                    ? 'Already archived'
+                    : archiveMutation.isPending
+                      ? 'Archiving...'
+                      : 'Archive gathering'}
+                </button>
+              </span>
             </div>
             {lockMutation.isError && !gathering?.is_locked ? (
               <p className="error">Could not lock this menu.</p>
             ) : null}
             {updateDeadlineMutation.isError ? (
               <p className="error">Could not update the deadline.</p>
+            ) : null}
+            {archiveMutation.isError ? (
+              <p className="error">Could not archive this gathering.</p>
             ) : null}
           </>
         ) : null}

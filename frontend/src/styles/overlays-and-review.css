@@ -319,7 +319,7 @@
 
 .control-grid {
   display: grid;
-  grid-template-columns: 1fr auto auto;
+  grid-template-columns: minmax(0, 1fr) repeat(3, auto);
   gap: 1rem;
   align-items: end;
   margin-top: 1rem;
