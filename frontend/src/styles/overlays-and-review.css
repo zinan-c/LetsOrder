@@ -485,11 +485,29 @@
   gap: 0.75rem;
 }
 
-.uploaded-photo-card img {
+.uploaded-photo-card img,
+.protected-image-state {
   width: 100%;
   height: 150px;
-  object-fit: cover;
   border-radius: 1rem;
+}
+
+.uploaded-photo-card img {
+  object-fit: cover;
+}
+
+.protected-image-state {
+  display: grid;
+  place-items: center;
+  padding: 1rem;
+  color: #78716c;
+  background: #f5f5f4;
+  text-align: center;
+}
+
+.protected-image-error {
+  color: #b91c1c;
+  background: #fef2f2;
 }
 
 .photo-admin-actions,

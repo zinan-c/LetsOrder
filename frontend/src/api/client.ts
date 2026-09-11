@@ -13,6 +13,25 @@ export class ApiError extends Error {
   }
 }
 
+async function responseError(response: Response) {
+  const body = await response.json().catch(() => null);
+  if (response.status === 401) {
+    clearAuthSession();
+  }
+
+  return new ApiError(`API request failed: ${response.status}`, response.status, body);
+}
+
+function resolveProtectedApiUrl(path: string) {
+  const apiBase = new URL(API_BASE_URL || window.location.origin, window.location.origin);
+  const resolvedUrl = new URL(path, apiBase);
+  if (resolvedUrl.origin !== apiBase.origin) {
+    throw new Error('Protected resources must use the configured API origin.');
+  }
+
+  return resolvedUrl.toString();
+}
+
 export async function apiRequest<T>(
   path: string,
   options: RequestInit = {},
@@ -30,12 +49,7 @@ export async function apiRequest<T>(
   });
 
   if (!response.ok) {
-    const body = await response.json().catch(() => null);
-    if (response.status === 401) {
-      clearAuthSession();
-    }
-
-    throw new ApiError(`API request failed: ${response.status}`, response.status, body);
+    throw await responseError(response);
   }
 
   if (response.status === 204) {
@@ -43,4 +57,17 @@ export async function apiRequest<T>(
   }
 
   return response.json() as Promise<T>;
+}
+
+export async function fetchProtectedBlob(path: string) {
+  const authToken = getAuthToken();
+  const response = await fetch(resolveProtectedApiUrl(path), {
+    headers: authToken ? { Authorization: `Bearer ${authToken}` } : {},
+  });
+
+  if (!response.ok) {
+    throw await responseError(response);
+  }
+
+  return response.blob();
 }

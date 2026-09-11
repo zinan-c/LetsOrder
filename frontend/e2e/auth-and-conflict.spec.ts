@@ -250,6 +250,63 @@ test('remote menu edits and locking refresh another browser', async ({
   }
 });
 
+test('authorized participant renders a protected photo while an unrelated account is denied', async ({
+  page,
+  request,
+}) => {
+  const admin = await loginAdmin(request);
+  const gathering = await createGathering(request, admin.token);
+  const participant = await registerUser(
+    request,
+    `Protected Photo Viewer ${Date.now()}`,
+    gathering.id,
+  );
+  const unrelatedResponse = await request.post('/api/auth/register', {
+    data: { display_name: `Unrelated Viewer ${Date.now()}` },
+  });
+  expect(unrelatedResponse.ok()).toBeTruthy();
+  const unrelated = (await unrelatedResponse.json()) as AuthResponse;
+  const lockResponse = await request.post(
+    `/api/gatherings/${gathering.id}/lock`,
+    { headers: { Authorization: `Bearer ${admin.token}` } },
+  );
+  expect(lockResponse.ok()).toBeTruthy();
+
+  await setAuth(page, participant);
+  await page.goto(`/review/${gathering.invite_code}`);
+  await expect(
+    page.getByRole('heading', { name: `${gathering.title} review` }),
+  ).toBeVisible();
+  await page.getByLabel('Photo title').fill('Protected memory');
+  const uploadResponsePromise = page.waitForResponse(
+    (response) =>
+      response.url().includes(`/api/gatherings/${gathering.id}/photos`) &&
+      response.request().method() === 'POST',
+  );
+  await page.locator('input[type="file"]').setInputFiles({
+    name: 'protected-memory.png',
+    mimeType: 'image/png',
+    buffer: Buffer.from(
+      'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=',
+      'base64',
+    ),
+  });
+  const uploadResponse = await uploadResponsePromise;
+  expect(uploadResponse.ok()).toBeTruthy();
+  const uploadBody = await uploadResponse.json();
+  const protectedImage = page.locator('img[alt="Protected memory"]');
+  await expect(protectedImage).toBeVisible();
+  await expect
+    .poll(() => protectedImage.evaluate((image) => image.naturalWidth))
+    .toBeGreaterThan(0);
+  await expect(protectedImage).toHaveAttribute('src', /^blob:/);
+
+  const deniedResponse = await request.get(uploadBody.photo.file_url, {
+    headers: { Authorization: `Bearer ${unrelated.token}` },
+  });
+  expect(deniedResponse.status()).toBe(403);
+});
+
 test('claimed host can open On Track without exposing admin deadline controls', async ({
   page,
   request,

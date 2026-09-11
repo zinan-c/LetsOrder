@@ -12,6 +12,7 @@ import { listMenuItems, listMenuRatings, rateMenuItem } from '../api/menuItems';
 import { queryKeys } from '../api/queryKeys';
 import DishCard from '../components/DishCard';
 import PageCard from '../components/PageCard';
+import ProtectedImage from '../components/ProtectedImage';
 import StatusPill from '../components/StatusPill';
 import { getCurrentUser } from '../utils/user';
 
@@ -305,7 +306,7 @@ export default function ReviewPage() {
           <div className="photo-grid">
             {uploadedPhotos.map((photo) => (
               <article className="photo-card uploaded-photo-card" key={photo.id}>
-                <img
+                <ProtectedImage
                   alt={photo.caption ?? 'Uploaded gathering memory'}
                   src={photo.file_url}
                 />
