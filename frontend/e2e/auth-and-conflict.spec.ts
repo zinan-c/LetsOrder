@@ -218,8 +218,14 @@ test('remote menu edits and locking refresh another browser', async ({
   try {
     await setAuth(page, firstUser);
     await setAuth(secondPage, secondUser);
-    const firstSocket = page.waitForEvent('websocket');
-    const secondSocket = secondPage.waitForEvent('websocket');
+    const applicationSocket = (socket: { url(): string }) =>
+      new URL(socket.url()).pathname === '/api/ws';
+    const firstSocket = page.waitForEvent('websocket', {
+      predicate: applicationSocket,
+    });
+    const secondSocket = secondPage.waitForEvent('websocket', {
+      predicate: applicationSocket,
+    });
     await Promise.all([
       page.goto(`/menu/${gathering.invite_code}`),
       secondPage.goto(`/menu/${gathering.invite_code}`),
@@ -233,8 +239,17 @@ test('remote menu edits and locking refresh another browser', async ({
     const updatedName = `Realtime noodles ${Date.now()}`;
     await page.getByRole('button', { name: 'Edit item' }).click();
     await page.getByLabel('Dish name').fill(updatedName);
+    const secondMenuRefresh = secondPage.waitForResponse(
+      (response) =>
+        response.request().method() === 'GET' &&
+        response.url().includes(
+          `/api/gatherings/${gathering.id}/menu-items`,
+        ) &&
+        response.ok(),
+    );
     await page.getByRole('button', { name: 'Save changes' }).click();
 
+    await secondMenuRefresh;
     await expect(
       secondPage.getByRole('heading', { name: updatedName }),
     ).toBeVisible();

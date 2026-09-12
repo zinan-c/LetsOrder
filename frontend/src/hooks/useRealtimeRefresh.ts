@@ -101,6 +101,8 @@ export default function useRealtimeRefresh(
       }
     }
 
+    void connect();
+
     return () => {
       cancelled = true;
       if (reconnectTimer !== undefined) {
