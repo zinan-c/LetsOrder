@@ -137,6 +137,8 @@ test('dish editor shows conflict dialog for stale edits', async ({ page, request
 
   await page.getByRole('button', { name: 'Edit item' }).click();
   await expect(page.getByText('Dish editor')).toBeVisible();
+  const editor = page.getByRole('dialog', { name: 'Update this dish' });
+  await expect(editor).toBeVisible();
 
   const concurrentUpdate = await request.patch(`/api/menu-items/${menuItem.id}`, {
     headers: { Authorization: `Bearer ${user.token}` },
@@ -155,14 +157,14 @@ test('dish editor shows conflict dialog for stale edits', async ({ page, request
   });
   expect(concurrentUpdate.ok()).toBeTruthy();
 
-  await page.getByLabel('Dish name').fill('Stale noodles');
-  await page.getByLabel('Category').selectOption('Dessert');
-  await page.getByLabel('Qty').fill('3');
-  await page.getByLabel('Unit').selectOption('boxes');
-  await page.getByLabel('Status').selectOption('done');
-  await page.getByLabel('Reference link').fill('https://example.com/stale');
-  await page.getByLabel('Notes').fill('Stale local note');
-  await page.getByRole('button', { name: 'Save changes' }).click();
+  await editor.getByLabel('Dish name').fill('Stale noodles');
+  await editor.getByLabel('Category').selectOption('Dessert');
+  await editor.getByLabel('Qty').fill('3');
+  await editor.getByLabel('Unit').selectOption('boxes');
+  await editor.getByLabel('Status').selectOption('done');
+  await editor.getByLabel('Reference link').fill('https://example.com/stale');
+  await editor.getByLabel('Notes').fill('Stale local note');
+  await editor.getByRole('button', { name: 'Save changes' }).click();
 
   await expect(page.getByText('Conflict detected')).toBeVisible();
   await expect(page.getByText('This dish changed while you were editing')).toBeVisible();
@@ -171,16 +173,16 @@ test('dish editor shows conflict dialog for stale edits', async ({ page, request
 
   await page.getByRole('button', { name: 'Use latest' }).click();
   await expect(page.getByText('Loaded the latest dish. Review it, then save again if needed.')).toBeVisible();
-  await expect(page.getByLabel('Dish name')).toHaveValue('Server noodles');
-  await expect(page.getByLabel('Category')).toHaveValue('Vegetables');
-  await expect(page.getByLabel('Qty')).toHaveValue('2');
-  await expect(page.getByLabel('Unit')).toHaveValue('cups');
-  await expect(page.getByLabel('Status')).toHaveValue('prepared');
-  await expect(page.getByLabel('Chef')).toHaveValue('Remote Chef');
-  await expect(page.getByLabel('Reference link')).toHaveValue(
+  await expect(editor.getByLabel('Dish name')).toHaveValue('Server noodles');
+  await expect(editor.getByLabel('Category')).toHaveValue('Vegetables');
+  await expect(editor.getByLabel('Qty')).toHaveValue('2');
+  await expect(editor.getByLabel('Unit')).toHaveValue('cups');
+  await expect(editor.getByLabel('Status')).toHaveValue('prepared');
+  await expect(editor.getByLabel('Chef')).toHaveValue('Remote Chef');
+  await expect(editor.getByLabel('Reference link')).toHaveValue(
     'https://example.com/server-noodles',
   );
-  await expect(page.getByLabel('Notes')).toHaveValue('Latest server note');
+  await expect(editor.getByLabel('Notes')).toHaveValue('Latest server note');
 });
 
 test('remote menu edits and locking refresh another browser', async ({
