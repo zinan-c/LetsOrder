@@ -22,33 +22,12 @@ const SYSTEM_ADMIN_USERNAME: &str = "suite-admin";
 const SESSION_TTL_HOURS: i64 = 48;
 const HASH_SCHEME_SHA256: &str = "sha256";
 
-pub async fn login(
-    pool: &DbPool,
-    payload: LoginRequest,
-    admin_password: &str,
-) -> AppResult<AuthResponse> {
+pub async fn login(pool: &DbPool, payload: LoginRequest) -> AppResult<AuthResponse> {
     let username = payload.username.trim();
     if username.is_empty() || payload.password.is_empty() {
         return Err(AppError::Validation(
             "username and password are required".to_string(),
         ));
-    }
-
-    if username == SYSTEM_ADMIN_USERNAME {
-        if payload.password != admin_password {
-            return Err(AppError::Forbidden);
-        }
-
-        let user_id = ensure_system_admin(pool, admin_password).await?;
-        let token = create_session(pool, user_id).await?;
-        let user = get_user_by_id(pool, user_id).await?;
-
-        return Ok(AuthResponse {
-            user,
-            token,
-            generated_password: None,
-            participant: None,
-        });
     }
 
     let row: Option<(String, String)> = sqlx::query_as(
@@ -89,6 +68,82 @@ pub async fn login(
         generated_password: None,
         participant: None,
     })
+}
+
+pub async fn reconcile_system_admin_credential(
+    pool: &DbPool,
+    admin_password: &str,
+) -> AppResult<bool> {
+    let default_user_id = Uuid::parse_str(SYSTEM_ADMIN_ID)
+        .map_err(|error| AppError::Validation(format!("invalid system admin id: {error}")))?;
+    let mut transaction = pool.begin().await?;
+    let existing: Option<(String, String)> = sqlx::query_as(
+        r#"
+        SELECT id, password_hash
+        FROM users
+        WHERE username = ?
+        "#,
+    )
+    .bind(SYSTEM_ADMIN_USERNAME)
+    .fetch_optional(&mut *transaction)
+    .await?;
+    let now = Utc::now();
+
+    let (user_id, credential_rotated) = match existing {
+        Some((user_id, stored_hash)) => {
+            let user_id = parse_uuid(&user_id)?;
+            let credential_matches = verify_password(admin_password, &stored_hash);
+            let should_rehash = !stored_hash.starts_with("$argon2");
+
+            if !credential_matches || should_rehash {
+                sqlx::query(
+                    r#"
+                    UPDATE users
+                    SET display_name = ?, password_hash = ?, role = 'admin', updated_at = ?
+                    WHERE id = ?
+                    "#,
+                )
+                .bind(SYSTEM_ADMIN_USERNAME)
+                .bind(hash_password(admin_password))
+                .bind(now)
+                .bind(user_id.to_string())
+                .execute(&mut *transaction)
+                .await?;
+            }
+
+            (user_id, !credential_matches)
+        }
+        None => {
+            sqlx::query(
+                r#"
+                INSERT INTO users (
+                    id, username, display_name, password_hash, role, created_at, updated_at
+                )
+                VALUES (?, ?, ?, ?, 'admin', ?, ?)
+                "#,
+            )
+            .bind(default_user_id.to_string())
+            .bind(SYSTEM_ADMIN_USERNAME)
+            .bind(SYSTEM_ADMIN_USERNAME)
+            .bind(hash_password(admin_password))
+            .bind(now)
+            .bind(now)
+            .execute(&mut *transaction)
+            .await?;
+
+            (default_user_id, false)
+        }
+    };
+
+    if credential_rotated {
+        sqlx::query("DELETE FROM auth_sessions WHERE user_id = ?")
+            .bind(user_id.to_string())
+            .execute(&mut *transaction)
+            .await?;
+    }
+
+    transaction.commit().await?;
+    Ok(credential_rotated)
 }
 
 pub async fn register(pool: &DbPool, payload: RegisterRequest) -> AppResult<AuthResponse> {
@@ -627,37 +682,6 @@ async fn gathering_id_by_invite_code(pool: &DbPool, invite_code: &str) -> AppRes
     .map(|(gathering_id,)| parse_uuid(&gathering_id))
     .transpose()?
     .ok_or(AppError::NotFound)
-}
-
-async fn ensure_system_admin(pool: &DbPool, admin_password: &str) -> AppResult<Uuid> {
-    let user_id = Uuid::parse_str(SYSTEM_ADMIN_ID)
-        .map_err(|error| AppError::Validation(format!("invalid system admin id: {error}")))?;
-    let now = Utc::now();
-
-    sqlx::query(
-        r#"
-        INSERT INTO users (
-            id, username, display_name, password_hash, role, created_at, updated_at
-        )
-        VALUES (?, ?, ?, ?, 'admin', ?, ?)
-        ON CONFLICT(username) DO UPDATE SET
-            id = excluded.id,
-            display_name = excluded.display_name,
-            password_hash = excluded.password_hash,
-            role = excluded.role,
-            updated_at = excluded.updated_at
-        "#,
-    )
-    .bind(user_id.to_string())
-    .bind(SYSTEM_ADMIN_USERNAME)
-    .bind(SYSTEM_ADMIN_USERNAME)
-    .bind(hash_password(admin_password))
-    .bind(now)
-    .bind(now)
-    .execute(pool)
-    .await?;
-
-    Ok(user_id)
 }
 
 async fn get_user_by_id(pool: &DbPool, user_id: Uuid) -> AppResult<User> {

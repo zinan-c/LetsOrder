@@ -19,8 +19,11 @@ async fn test_app() -> (Router, db::DbPool) {
     let pool = db::connect(&database_url)
         .await
         .expect("test database should connect");
+    auth_service::reconcile_system_admin_credential(&pool, "Admin_1234")
+        .await
+        .expect("system administrator should reconcile");
     let (realtime_tx, _) = broadcast::channel(16);
-    let app = routes::router(pool.clone(), realtime_tx, "Admin_1234".to_string());
+    let app = routes::router(pool.clone(), realtime_tx);
 
     (app, pool)
 }
@@ -1516,9 +1519,12 @@ async fn administrator_password_rotation_rejects_the_previous_secret_immediately
     let old_password = "Old_Admin_Password_123";
     let new_password = "New_Admin_Password_456";
 
+    auth_service::reconcile_system_admin_credential(&pool, old_password)
+        .await
+        .expect("old administrator credential should reconcile");
     let (old_realtime_tx, _) = broadcast::channel(16);
-    let old_app = routes::router(pool.clone(), old_realtime_tx, old_password.to_string());
-    let (old_login_status, _) = request_json(
+    let old_app = routes::router(pool.clone(), old_realtime_tx);
+    let (old_login_status, old_login_body) = request_json(
         &old_app,
         Method::POST,
         "/api/auth/login",
@@ -1527,9 +1533,29 @@ async fn administrator_password_rotation_rejects_the_previous_secret_immediately
     )
     .await;
     assert_eq!(old_login_status, StatusCode::OK);
+    let old_token = old_login_body["token"]
+        .as_str()
+        .expect("old token should exist")
+        .to_string();
+
+    let rotated = auth_service::reconcile_system_admin_credential(&pool, old_password)
+        .await
+        .expect("unchanged administrator credential should reconcile");
+    assert!(!rotated);
+    let (unchanged_session_status, _) =
+        request_empty(&old_app, Method::GET, "/api/auth/me", Some(&old_token)).await;
+    assert_eq!(unchanged_session_status, StatusCode::OK);
+
+    let rotated = auth_service::reconcile_system_admin_credential(&pool, new_password)
+        .await
+        .expect("new administrator credential should reconcile");
+    assert!(rotated);
+    let (revoked_session_status, _) =
+        request_empty(&old_app, Method::GET, "/api/auth/me", Some(&old_token)).await;
+    assert_eq!(revoked_session_status, StatusCode::UNAUTHORIZED);
 
     let (new_realtime_tx, _) = broadcast::channel(16);
-    let new_app = routes::router(pool, new_realtime_tx, new_password.to_string());
+    let new_app = routes::router(pool, new_realtime_tx);
     let (rotated_old_status, _) = request_json(
         &new_app,
         Method::POST,

@@ -35,7 +35,7 @@ async fn login(
         return Err(AppError::RateLimited);
     }
 
-    let response = match auth_service::login(&state.pool, payload, &state.admin_password).await {
+    let response = match auth_service::login(&state.pool, payload).await {
         Ok(response) => {
             state.login_limiter.clear(&key);
             response

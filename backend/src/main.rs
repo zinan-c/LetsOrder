@@ -19,6 +19,8 @@ async fn main() -> anyhow::Result<()> {
 
     let config = config::Config::from_env()?;
     let pool = db::connect(&config.database_url).await?;
+    services::auth_service::reconcile_system_admin_credential(&pool, &config.admin_password)
+        .await?;
     let (realtime_tx, _) = broadcast::channel(128);
     spawn_expired_gathering_lock_job(pool.clone(), realtime_tx.clone());
 
@@ -31,7 +33,7 @@ async fn main() -> anyhow::Result<()> {
         .allow_origin(allowed_origins)
         .allow_methods([Method::GET, Method::POST, Method::PATCH, Method::DELETE])
         .allow_headers([header::AUTHORIZATION, header::CONTENT_TYPE]);
-    let app = routes::router(pool, realtime_tx, config.admin_password)
+    let app = routes::router(pool, realtime_tx)
         .layer(cors)
         .layer(TraceLayer::new_for_http());
 
