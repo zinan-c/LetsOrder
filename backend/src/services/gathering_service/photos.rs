@@ -24,6 +24,7 @@ pub const MAX_PHOTO_REQUEST_BYTES: usize = MAX_PHOTO_BYTES + 1024 * 1024;
 enum PhotoPersistenceStage {
     Begin,
     PhotoInsert,
+    FilePromote,
     ActivityInsert,
     Commit,
 }
@@ -39,7 +40,7 @@ struct NewPhotoMetadata {
 
 pub async fn list_photos(pool: &DbPool, gathering_id: Uuid) -> AppResult<Vec<Photo>> {
     let gathering = get_gathering_by_id(pool, gathering_id).await?;
-    if !gathering.is_locked {
+    if gathering.status != "locked" || !gathering.is_locked {
         return Err(AppError::Forbidden);
     }
 
@@ -142,16 +143,18 @@ pub async fn upload_photo(
     let stored_file_name = format!("{}.{}", photo_id.simple(), extension);
     let resource_dir = resource_dir();
     let upload_dir = Path::new(&resource_dir).join("uploads");
-    tokio::fs::create_dir_all(&upload_dir)
+    let staging_dir = upload_dir.join(".staging");
+    tokio::fs::create_dir_all(&staging_dir)
         .await
         .map_err(|error| AppError::Validation(format!("could not create upload dir: {error}")))?;
 
-    let file_path = upload_dir.join(&stored_file_name);
-    let mut file = tokio::fs::File::create(&file_path)
+    let staging_path = staging_dir.join(format!("{}.part", photo_id.simple()));
+    let final_path = upload_dir.join(&stored_file_name);
+    let mut file = tokio::fs::File::create(&staging_path)
         .await
         .map_err(|error| AppError::Validation(format!("could not create upload file: {error}")))?;
     if let Err(error) = file.write_all(&file_bytes).await {
-        let _ = tokio::fs::remove_file(&file_path).await;
+        let _ = tokio::fs::remove_file(&staging_path).await;
         return Err(AppError::Validation(format!(
             "could not write upload file: {error}"
         )));
@@ -174,27 +177,30 @@ pub async fn upload_photo(
         created_at: now,
     };
 
-    persist_photo_metadata_with_compensation(pool, &metadata, &file_path, None).await?;
+    persist_photo_with_compensation(pool, &metadata, &staging_path, &final_path, None).await?;
 
     get_photo_by_id(pool, photo_id).await
 }
 
-async fn persist_photo_metadata_with_compensation(
+async fn persist_photo_with_compensation(
     pool: &DbPool,
     metadata: &NewPhotoMetadata,
-    file_path: &Path,
+    staging_path: &Path,
+    final_path: &Path,
     failure_stage: Option<PhotoPersistenceStage>,
 ) -> AppResult<()> {
-    let result = persist_photo_metadata(pool, metadata, failure_stage).await;
+    let result = persist_photo(pool, metadata, staging_path, final_path, failure_stage).await;
     if let Err(error) = result {
-        if let Err(cleanup_error) = tokio::fs::remove_file(file_path).await
-            && cleanup_error.kind() != std::io::ErrorKind::NotFound
-        {
-            tracing::warn!(
-                path = %file_path.display(),
-                error = %cleanup_error,
-                "failed to remove upload after database error"
-            );
+        for path in [staging_path, final_path] {
+            if let Err(cleanup_error) = tokio::fs::remove_file(path).await
+                && cleanup_error.kind() != std::io::ErrorKind::NotFound
+            {
+                tracing::warn!(
+                    path = %path.display(),
+                    error = %cleanup_error,
+                    "failed to remove upload after persistence error"
+                );
+            }
         }
         return Err(error);
     }
@@ -202,33 +208,50 @@ async fn persist_photo_metadata_with_compensation(
     Ok(())
 }
 
-async fn persist_photo_metadata(
+async fn persist_photo(
     pool: &DbPool,
     metadata: &NewPhotoMetadata,
+    staging_path: &Path,
+    final_path: &Path,
     failure_stage: Option<PhotoPersistenceStage>,
 ) -> AppResult<()> {
     inject_photo_persistence_failure(failure_stage, PhotoPersistenceStage::Begin)?;
     let mut transaction = pool.begin().await?;
 
     inject_photo_persistence_failure(failure_stage, PhotoPersistenceStage::PhotoInsert)?;
-    sqlx::query(
+    let result = sqlx::query(
         r#"
         INSERT INTO photos (
             id, gathering_id, uploaded_by, file_url, thumbnail_url, caption,
             created_at, updated_at
         )
-        VALUES (?, ?, ?, ?, NULL, ?, ?, ?)
+        SELECT ?, g.id, p.id, ?, NULL, ?, ?, ?
+        FROM gatherings g
+        JOIN participants p ON p.gathering_id = g.id AND p.id = ?
+        WHERE g.id = ?
+          AND g.status = 'locked'
+          AND g.is_locked = 1
         "#,
     )
     .bind(metadata.photo_id.to_string())
-    .bind(metadata.gathering_id.to_string())
-    .bind(metadata.uploaded_by.to_string())
     .bind(&metadata.file_url)
     .bind(&metadata.caption)
     .bind(metadata.created_at)
     .bind(metadata.created_at)
+    .bind(metadata.uploaded_by.to_string())
+    .bind(metadata.gathering_id.to_string())
     .execute(&mut *transaction)
     .await?;
+
+    if result.rows_affected() == 0 {
+        transaction.rollback().await?;
+        return Err(AppError::Forbidden);
+    }
+
+    inject_photo_persistence_failure(failure_stage, PhotoPersistenceStage::FilePromote)?;
+    tokio::fs::rename(staging_path, final_path)
+        .await
+        .map_err(|error| AppError::Validation(format!("could not store upload file: {error}")))?;
 
     inject_photo_persistence_failure(failure_stage, PhotoPersistenceStage::ActivityInsert)?;
     insert_activity_log_tx(
@@ -366,10 +389,9 @@ mod tests {
     use uuid::Uuid;
 
     use crate::db;
+    use crate::errors::AppError;
 
-    use super::{
-        NewPhotoMetadata, PhotoPersistenceStage, persist_photo_metadata_with_compensation,
-    };
+    use super::{NewPhotoMetadata, PhotoPersistenceStage, persist_photo_with_compensation};
 
     #[tokio::test]
     async fn database_failures_at_every_stage_remove_the_new_upload() {
@@ -418,12 +440,14 @@ mod tests {
         for stage in [
             PhotoPersistenceStage::Begin,
             PhotoPersistenceStage::PhotoInsert,
+            PhotoPersistenceStage::FilePromote,
             PhotoPersistenceStage::ActivityInsert,
             PhotoPersistenceStage::Commit,
         ] {
             let photo_id = Uuid::new_v4();
-            let file_path = std::env::temp_dir().join(format!("letsorder-{photo_id}.png"));
-            let mut file = tokio::fs::File::create(&file_path)
+            let staging_path = std::env::temp_dir().join(format!("letsorder-{photo_id}.part"));
+            let final_path = std::env::temp_dir().join(format!("letsorder-{photo_id}.png"));
+            let mut file = tokio::fs::File::create(&staging_path)
                 .await
                 .expect("temporary upload should create");
             file.write_all(b"test upload")
@@ -439,26 +463,140 @@ mod tests {
                 created_at: Utc::now(),
             };
 
-            let result = persist_photo_metadata_with_compensation(
+            let result = persist_photo_with_compensation(
                 &pool,
                 &metadata,
-                &file_path,
+                &staging_path,
+                &final_path,
                 Some(stage),
             )
             .await;
             assert!(result.is_err(), "{stage:?} failure should surface");
             assert!(
-                !file_path.exists(),
-                "{stage:?} failure should remove the upload"
+                !staging_path.exists() && !final_path.exists(),
+                "{stage:?} failure should remove staged and final uploads"
             );
 
-            let photo_count: (i64,) =
-                sqlx::query_as("SELECT COUNT(*) FROM photos WHERE id = ?")
-                    .bind(photo_id.to_string())
-                    .fetch_one(&pool)
-                    .await
-                    .expect("photo count should query");
+            let photo_count: (i64,) = sqlx::query_as("SELECT COUNT(*) FROM photos WHERE id = ?")
+                .bind(photo_id.to_string())
+                .fetch_one(&pool)
+                .await
+                .expect("photo count should query");
             assert_eq!(photo_count.0, 0, "{stage:?} failure should roll back");
         }
+    }
+
+    #[tokio::test]
+    async fn photo_waiting_on_reopen_rechecks_the_locked_phase_and_removes_staging() {
+        let database_path = format!("/tmp/letsorder-photo-race-test-{}.db", Uuid::new_v4());
+        let pool = db::connect(&format!("sqlite://{database_path}?mode=rwc"))
+            .await
+            .expect("test database should connect");
+        let gathering_id = Uuid::new_v4();
+        let participant_id = Uuid::new_v4();
+        let photo_id = Uuid::new_v4();
+        let now = Utc::now();
+
+        sqlx::query(
+            r#"
+            INSERT INTO gatherings (
+                id, title, invite_code, status, is_locked, expires_at, created_at, updated_at
+            )
+            VALUES (?, 'Photo race', ?, 'locked', 1, ?, ?, ?)
+            "#,
+        )
+        .bind(gathering_id.to_string())
+        .bind(format!("photo-race-{}", gathering_id.simple()))
+        .bind(now)
+        .bind(now)
+        .bind(now)
+        .execute(&pool)
+        .await
+        .expect("gathering should insert");
+        sqlx::query(
+            r#"
+            INSERT INTO participants (
+                id, gathering_id, display_name, role, access_token_hash,
+                joined_at, created_at, updated_at
+            )
+            VALUES (?, ?, 'Photo Race Tester', 'participant', '', ?, ?, ?)
+            "#,
+        )
+        .bind(participant_id.to_string())
+        .bind(gathering_id.to_string())
+        .bind(now)
+        .bind(now)
+        .bind(now)
+        .execute(&pool)
+        .await
+        .expect("participant should insert");
+
+        let staging_path = std::env::temp_dir().join(format!("letsorder-{photo_id}.part"));
+        let final_path = std::env::temp_dir().join(format!("letsorder-{photo_id}.png"));
+        let mut file = tokio::fs::File::create(&staging_path)
+            .await
+            .expect("staged upload should create");
+        file.write_all(b"test upload")
+            .await
+            .expect("staged upload should write");
+        drop(file);
+        let metadata = NewPhotoMetadata {
+            photo_id,
+            gathering_id,
+            uploaded_by: participant_id,
+            file_url: format!("/resources/uploads/{photo_id}.png"),
+            caption: "Race photo".to_string(),
+            created_at: now,
+        };
+
+        let mut reopen_transaction = pool.begin().await.expect("reopen should begin");
+        sqlx::query(
+            "UPDATE gatherings SET status = 'active', is_locked = 0, locked_at = NULL WHERE id = ?",
+        )
+        .bind(gathering_id.to_string())
+        .execute(&mut *reopen_transaction)
+        .await
+        .expect("gathering should reopen inside transaction");
+
+        let persistence_pool = pool.clone();
+        let task_staging_path = staging_path.clone();
+        let task_final_path = final_path.clone();
+        let persistence_task = tokio::spawn(async move {
+            persist_photo_with_compensation(
+                &persistence_pool,
+                &metadata,
+                &task_staging_path,
+                &task_final_path,
+                None,
+            )
+            .await
+        });
+
+        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+        reopen_transaction
+            .commit()
+            .await
+            .expect("reopen should commit");
+        let result = persistence_task
+            .await
+            .expect("photo persistence task should complete");
+        assert!(matches!(result, Err(AppError::Forbidden)));
+        assert!(!staging_path.exists());
+        assert!(!final_path.exists());
+
+        let photo_count: (i64,) = sqlx::query_as("SELECT COUNT(*) FROM photos WHERE id = ?")
+            .bind(photo_id.to_string())
+            .fetch_one(&pool)
+            .await
+            .expect("photo count should query");
+        let activity_count: (i64,) = sqlx::query_as(
+            "SELECT COUNT(*) FROM activity_logs WHERE gathering_id = ? AND action = 'photo_uploaded'",
+        )
+        .bind(gathering_id.to_string())
+        .fetch_one(&pool)
+        .await
+        .expect("activity count should query");
+        assert_eq!(photo_count.0, 0);
+        assert_eq!(activity_count.0, 0);
     }
 }

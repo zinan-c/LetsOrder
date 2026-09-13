@@ -7,7 +7,7 @@ use crate::{
     models::{MenuItemRatingSummary, MenuItemRatingSummaryRow, RateMenuItemRequest},
 };
 
-use super::common::{ensure_participant_in_gathering, get_gathering_by_id, insert_activity_log};
+use super::common::{get_gathering_by_id, insert_activity_log_tx};
 
 pub async fn list_menu_ratings(
     pool: &DbPool,
@@ -59,36 +59,41 @@ pub async fn rate_menu_item(
     .ok_or(AppError::NotFound)?;
     let gathering_id = Uuid::parse_str(&gathering_id)
         .map_err(|error| AppError::Validation(format!("invalid uuid: {error}")))?;
-    let gathering = get_gathering_by_id(pool, gathering_id).await?;
-    if !gathering.is_locked {
-        return Err(AppError::Forbidden);
-    }
-
-    ensure_participant_in_gathering(pool, gathering_id, participant_id).await?;
-
     let now = Utc::now();
-    sqlx::query(
+    let mut transaction = pool.begin().await?;
+    let result = sqlx::query(
         r#"
         INSERT INTO menu_item_ratings (
             id, menu_item_id, participant_id, rating, created_at, updated_at
         )
-        VALUES (?, ?, ?, ?, ?, ?)
+        SELECT ?, m.id, p.id, ?, ?, ?
+        FROM menu_items m
+        JOIN gatherings g ON g.id = m.gathering_id
+        JOIN participants p ON p.id = ? AND p.gathering_id = g.id
+        WHERE m.id = ?
+          AND g.status = 'locked'
+          AND g.is_locked = 1
         ON CONFLICT(menu_item_id, participant_id) DO UPDATE SET
             rating = excluded.rating,
             updated_at = excluded.updated_at
         "#,
     )
     .bind(Uuid::new_v4().to_string())
-    .bind(menu_item_id.to_string())
-    .bind(participant_id.to_string())
     .bind(payload.rating)
     .bind(now)
     .bind(now)
-    .execute(pool)
+    .bind(participant_id.to_string())
+    .bind(menu_item_id.to_string())
+    .execute(&mut *transaction)
     .await?;
 
-    insert_activity_log(
-        pool,
+    if result.rows_affected() == 0 {
+        transaction.rollback().await?;
+        return Err(AppError::Forbidden);
+    }
+
+    insert_activity_log_tx(
+        &mut transaction,
         gathering_id,
         Some(participant_id),
         "menu_item_rated",
@@ -97,6 +102,7 @@ pub async fn rate_menu_item(
         Some(serde_json::json!({ "rating": payload.rating }).to_string()),
     )
     .await?;
+    transaction.commit().await?;
 
     let mut summaries = list_menu_ratings(pool, gathering_id, Some(participant_id)).await?;
     summaries
@@ -112,5 +118,121 @@ fn validate_rating(rating: i64) -> AppResult<()> {
         Err(AppError::Validation(
             "rating must be between 1 and 5".to_string(),
         ))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use chrono::Utc;
+    use uuid::Uuid;
+
+    use crate::{db, errors::AppError, models::RateMenuItemRequest};
+
+    use super::rate_menu_item;
+
+    #[tokio::test]
+    async fn rating_waiting_on_reopen_rechecks_the_locked_phase() {
+        let database_path = format!("/tmp/letsorder-rating-race-test-{}.db", Uuid::new_v4());
+        let pool = db::connect(&format!("sqlite://{database_path}?mode=rwc"))
+            .await
+            .expect("test database should connect");
+        let gathering_id = Uuid::new_v4();
+        let participant_id = Uuid::new_v4();
+        let menu_item_id = Uuid::new_v4();
+        let now = Utc::now();
+
+        sqlx::query(
+            r#"
+            INSERT INTO gatherings (
+                id, title, invite_code, status, is_locked, expires_at, created_at, updated_at
+            )
+            VALUES (?, 'Rating race', ?, 'locked', 1, ?, ?, ?)
+            "#,
+        )
+        .bind(gathering_id.to_string())
+        .bind(format!("rating-{}", gathering_id.simple()))
+        .bind(now)
+        .bind(now)
+        .bind(now)
+        .execute(&pool)
+        .await
+        .expect("gathering should insert");
+        sqlx::query(
+            r#"
+            INSERT INTO participants (
+                id, gathering_id, display_name, role, access_token_hash,
+                joined_at, created_at, updated_at
+            )
+            VALUES (?, ?, 'Rating Tester', 'participant', '', ?, ?, ?)
+            "#,
+        )
+        .bind(participant_id.to_string())
+        .bind(gathering_id.to_string())
+        .bind(now)
+        .bind(now)
+        .bind(now)
+        .execute(&pool)
+        .await
+        .expect("participant should insert");
+        sqlx::query(
+            r#"
+            INSERT INTO menu_items (
+                id, gathering_id, created_by, name, quantity, status, created_at, updated_at
+            )
+            VALUES (?, ?, ?, 'Rated dish', 1, 'planned', ?, ?)
+            "#,
+        )
+        .bind(menu_item_id.to_string())
+        .bind(gathering_id.to_string())
+        .bind(participant_id.to_string())
+        .bind(now)
+        .bind(now)
+        .execute(&pool)
+        .await
+        .expect("menu item should insert");
+
+        let mut reopen_transaction = pool.begin().await.expect("reopen should begin");
+        sqlx::query(
+            "UPDATE gatherings SET status = 'active', is_locked = 0, locked_at = NULL WHERE id = ?",
+        )
+        .bind(gathering_id.to_string())
+        .execute(&mut *reopen_transaction)
+        .await
+        .expect("gathering should reopen inside transaction");
+
+        let rating_pool = pool.clone();
+        let rating_task = tokio::spawn(async move {
+            rate_menu_item(
+                &rating_pool,
+                menu_item_id,
+                participant_id,
+                RateMenuItemRequest { rating: 5 },
+            )
+            .await
+        });
+
+        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+        reopen_transaction
+            .commit()
+            .await
+            .expect("reopen should commit");
+        let result = rating_task.await.expect("rating task should complete");
+        assert!(matches!(result, Err(AppError::Forbidden)));
+
+        let rating_count: (i64,) =
+            sqlx::query_as("SELECT COUNT(*) FROM menu_item_ratings WHERE menu_item_id = ?")
+                .bind(menu_item_id.to_string())
+                .fetch_one(&pool)
+                .await
+                .expect("rating count should query");
+        let activity_count: (i64,) = sqlx::query_as(
+            "SELECT COUNT(*) FROM activity_logs WHERE gathering_id = ? AND action = 'menu_item_rated'",
+        )
+        .bind(gathering_id.to_string())
+        .fetch_one(&pool)
+        .await
+        .expect("activity count should query");
+        assert_eq!(rating_count.0, 0);
+        assert_eq!(activity_count.0, 0);
     }
 }
