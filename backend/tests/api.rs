@@ -924,6 +924,79 @@ async fn scheduled_locking_only_locks_oldest_unlocked_gatherings() {
 }
 
 #[tokio::test]
+async fn request_triggered_expiry_logs_and_broadcasts_the_lock_once() {
+    let database_path = format!("/tmp/letsorder-request-expiry-test-{}.db", Uuid::new_v4());
+    let database_url = format!("sqlite://{database_path}?mode=rwc");
+    let pool = db::connect(&database_url)
+        .await
+        .expect("test database should connect");
+    auth_service::reconcile_system_admin_credential(&pool, "Admin_1234")
+        .await
+        .expect("system administrator should reconcile");
+    let (realtime_tx, mut realtime_rx) = broadcast::channel(16);
+    let app = routes::router(pool.clone(), realtime_tx);
+    let admin_token = login_admin(&app).await;
+    let gathering = create_gathering(
+        &app,
+        &admin_token,
+        "Request expiry notification",
+        "2020-01-01T00:00:00Z",
+    )
+    .await;
+    let gathering_id = gathering["id"].as_str().expect("gathering id");
+    let invite_code = gathering["invite_code"].as_str().expect("invite code");
+    while realtime_rx.try_recv().is_ok() {}
+
+    let (status, body) = request_empty(
+        &app,
+        Method::GET,
+        &format!("/api/gatherings/{invite_code}"),
+        Some(&admin_token),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(body["gathering"]["status"], "locked");
+    assert_eq!(body["gathering"]["is_locked"], true);
+
+    let event = tokio::time::timeout(std::time::Duration::from_secs(1), realtime_rx.recv())
+        .await
+        .expect("request-triggered lock should broadcast")
+        .expect("realtime channel should remain open");
+    assert_eq!(event.event, "refresh");
+    assert_eq!(
+        event.gathering_id.map(|id| id.to_string()).as_deref(),
+        Some(gathering_id)
+    );
+
+    let (second_status, _) = request_empty(
+        &app,
+        Method::GET,
+        &format!("/api/gatherings/{invite_code}"),
+        Some(&admin_token),
+    )
+    .await;
+    assert_eq!(second_status, StatusCode::OK);
+    assert!(matches!(
+        realtime_rx.try_recv(),
+        Err(broadcast::error::TryRecvError::Empty)
+    ));
+
+    let activity_count: (i64,) = sqlx::query_as(
+        "SELECT COUNT(*) FROM activity_logs WHERE gathering_id = ? AND action = 'gathering_auto_locked'",
+    )
+    .bind(gathering_id)
+    .fetch_one(&pool)
+    .await
+    .expect("activity count should query");
+    assert_eq!(activity_count.0, 1);
+
+    let background_locked = gathering_service::lock_expired_gatherings(&pool, 10)
+        .await
+        .expect("background locking should complete");
+    assert!(background_locked.is_empty());
+}
+
+#[tokio::test]
 async fn host_claim_is_single_use_and_bound_to_authenticated_user() {
     let (app, pool) = test_app().await;
     let admin_token = login_admin(&app).await;

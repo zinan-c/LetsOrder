@@ -14,7 +14,7 @@ use crate::{
 
 use super::common::{
     ensure_user_can_manage, get_gathering_by_id, get_participant_by_id, insert_activity_log,
-    insert_activity_log_tx, sync_expired_gathering, unique_invite_code,
+    insert_activity_log_tx, unique_invite_code,
 };
 
 pub async fn create_gathering(
@@ -259,7 +259,7 @@ pub async fn get_gathering_by_invite_code(
     .await?
     .ok_or(AppError::NotFound)?;
 
-    sync_expired_gathering(pool, row.try_into()?).await
+    row.try_into()
 }
 
 pub async fn list_gatherings(pool: &DbPool) -> AppResult<Vec<GatheringListItem>> {

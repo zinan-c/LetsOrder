@@ -138,7 +138,11 @@ async fn get_gathering(
     let gathering =
         gathering_service::get_gathering_by_invite_code(&state.pool, &invite_code).await?;
     require_gathering_access(&state, &headers, gathering.id).await?;
-    Ok(Json(serde_json::json!({ "gathering": gathering })))
+    let outcome = gathering_service::sync_expired_gathering(&state.pool, gathering).await?;
+    if outcome.transitioned {
+        notify_refresh(&state, Some(outcome.gathering.id));
+    }
+    Ok(Json(serde_json::json!({ "gathering": outcome.gathering })))
 }
 
 async fn delete_gathering(
@@ -227,9 +231,10 @@ async fn join_gathering_by_invite_code(
     let gathering =
         gathering_service::get_gathering_by_invite_code(&state.pool, &invite_code).await?;
     if user.role == "admin" {
-        notify_refresh(&state, Some(gathering.id));
+        let outcome = gathering_service::sync_expired_gathering(&state.pool, gathering).await?;
+        notify_refresh(&state, Some(outcome.gathering.id));
         return Ok(Json(serde_json::json!({
-            "gathering": gathering,
+            "gathering": outcome.gathering,
             "participant": null,
             "access_token": ""
         })));
@@ -237,9 +242,10 @@ async fn join_gathering_by_invite_code(
 
     let participant =
         auth_service::ensure_participant_for_user(&state.pool, gathering.id, user.id).await?;
-    notify_refresh(&state, Some(gathering.id));
+    let outcome = gathering_service::sync_expired_gathering(&state.pool, gathering).await?;
+    notify_refresh(&state, Some(outcome.gathering.id));
     Ok(Json(serde_json::json!({
-        "gathering": gathering,
+        "gathering": outcome.gathering,
         "participant": participant,
         "access_token": ""
     })))

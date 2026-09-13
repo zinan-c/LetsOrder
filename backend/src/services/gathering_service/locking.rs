@@ -7,7 +7,20 @@ use crate::{
     models::{Gathering, User},
 };
 
-use super::common::{ensure_user_can_manage, get_gathering_by_id, insert_activity_log};
+use super::common::{
+    ensure_user_can_manage, get_gathering_by_id, get_gathering_by_id_tx, insert_activity_log_tx,
+};
+
+pub struct LockOutcome {
+    pub gathering: Gathering,
+    pub transitioned: bool,
+}
+
+#[derive(Clone, Copy)]
+enum LockCause {
+    Manual,
+    Deadline,
+}
 
 pub async fn lock_gathering(
     pool: &DbPool,
@@ -22,44 +35,27 @@ pub async fn lock_gathering(
         })));
     }
 
-    let now = Utc::now();
+    let outcome =
+        transition_gathering_to_locked(pool, gathering_id, LockCause::Manual, Utc::now()).await?;
 
-    let result = sqlx::query(
-        r#"
-        UPDATE gatherings
-        SET status = 'locked',
-            is_locked = 1,
-            expires_at = ?,
-            locked_at = ?,
-            updated_at = ?
-        WHERE id = ? AND status = 'active' AND is_locked = 0
-        "#,
-    )
-    .bind(now)
-    .bind(now)
-    .bind(now)
-    .bind(gathering_id.to_string())
-    .execute(pool)
-    .await?;
-
-    if result.rows_affected() == 0 {
+    if !outcome.transitioned {
         return Err(AppError::Conflict(serde_json::json!({
             "error": "only active gatherings can be locked"
         })));
     }
 
-    insert_activity_log(
-        pool,
-        gathering_id,
-        None,
-        "gathering_locked",
-        "gathering",
-        Some(gathering_id),
-        None,
-    )
-    .await?;
+    Ok(outcome.gathering)
+}
 
-    get_gathering_by_id(pool, gathering_id).await
+pub async fn sync_expired_gathering(pool: &DbPool, gathering: Gathering) -> AppResult<LockOutcome> {
+    if gathering.status != "active" || gathering.is_locked || gathering.expires_at > Utc::now() {
+        return Ok(LockOutcome {
+            gathering,
+            transitioned: false,
+        });
+    }
+
+    transition_gathering_to_locked(pool, gathering.id, LockCause::Deadline, Utc::now()).await
 }
 
 pub async fn lock_expired_gatherings(pool: &DbPool, limit: i64) -> AppResult<Vec<Gathering>> {
@@ -84,50 +80,93 @@ pub async fn lock_expired_gatherings(pool: &DbPool, limit: i64) -> AppResult<Vec
 
     for (gathering_id,) in candidates {
         let gathering_id = super::common::parse_uuid(&gathering_id)?;
-        if lock_expired_gathering_candidate(pool, gathering_id, now).await? {
-            insert_activity_log(
-                pool,
-                gathering_id,
-                None,
-                "gathering_auto_locked",
-                "gathering",
-                Some(gathering_id),
-                Some(format!("auto locked at {now}")),
-            )
-            .await?;
-            locked_gatherings.push(get_gathering_by_id(pool, gathering_id).await?);
+        let outcome =
+            transition_gathering_to_locked(pool, gathering_id, LockCause::Deadline, now).await?;
+        if outcome.transitioned {
+            locked_gatherings.push(outcome.gathering);
         }
     }
 
     Ok(locked_gatherings)
 }
 
-async fn lock_expired_gathering_candidate(
+async fn transition_gathering_to_locked(
     pool: &DbPool,
     gathering_id: Uuid,
+    cause: LockCause,
     now: chrono::DateTime<Utc>,
-) -> AppResult<bool> {
-    let result = sqlx::query(
-        r#"
-        UPDATE gatherings
-        SET status = 'locked',
-            is_locked = 1,
-            locked_at = COALESCE(locked_at, ?),
-            updated_at = ?
-        WHERE id = ?
-          AND status = 'active'
-          AND is_locked = 0
-          AND expires_at <= ?
-        "#,
-    )
-    .bind(now)
-    .bind(now)
-    .bind(gathering_id.to_string())
-    .bind(now)
-    .execute(pool)
-    .await?;
+) -> AppResult<LockOutcome> {
+    let mut transaction = pool.begin().await?;
+    let result = match cause {
+        LockCause::Manual => {
+            sqlx::query(
+                r#"
+                UPDATE gatherings
+                SET status = 'locked',
+                    is_locked = 1,
+                    expires_at = ?,
+                    locked_at = ?,
+                    updated_at = ?
+                WHERE id = ? AND status = 'active' AND is_locked = 0
+                "#,
+            )
+            .bind(now)
+            .bind(now)
+            .bind(now)
+            .bind(gathering_id.to_string())
+            .execute(&mut *transaction)
+            .await?
+        }
+        LockCause::Deadline => {
+            sqlx::query(
+                r#"
+                UPDATE gatherings
+                SET status = 'locked',
+                    is_locked = 1,
+                    locked_at = COALESCE(locked_at, ?),
+                    updated_at = ?
+                WHERE id = ?
+                  AND status = 'active'
+                  AND is_locked = 0
+                  AND expires_at <= ?
+                "#,
+            )
+            .bind(now)
+            .bind(now)
+            .bind(gathering_id.to_string())
+            .bind(now)
+            .execute(&mut *transaction)
+            .await?
+        }
+    };
+    let transitioned = result.rows_affected() > 0;
 
-    Ok(result.rows_affected() > 0)
+    if transitioned {
+        let (action, detail) = match cause {
+            LockCause::Manual => ("gathering_locked", None),
+            LockCause::Deadline => (
+                "gathering_auto_locked",
+                Some(format!("auto locked at {now}")),
+            ),
+        };
+        insert_activity_log_tx(
+            &mut transaction,
+            gathering_id,
+            None,
+            action,
+            "gathering",
+            Some(gathering_id),
+            detail,
+        )
+        .await?;
+    }
+
+    let gathering = get_gathering_by_id_tx(&mut transaction, gathering_id).await?;
+    transaction.commit().await?;
+    Ok(LockOutcome {
+        gathering,
+        transitioned,
+    })
 }
 
 #[cfg(test)]
@@ -137,7 +176,9 @@ mod tests {
 
     use crate::db;
 
-    use super::{get_gathering_by_id, lock_expired_gathering_candidate};
+    use super::{
+        LockCause, get_gathering_by_id, sync_expired_gathering, transition_gathering_to_locked,
+    };
 
     #[tokio::test]
     async fn stale_background_candidate_does_not_override_a_deadline_extension() {
@@ -185,15 +226,67 @@ mod tests {
             .await
             .expect("deadline should extend");
 
-        let locked = lock_expired_gathering_candidate(&pool, gathering_id, candidate_time)
-            .await
-            .expect("candidate lock should succeed");
-        assert!(!locked);
+        let outcome = transition_gathering_to_locked(
+            &pool,
+            gathering_id,
+            LockCause::Deadline,
+            candidate_time,
+        )
+        .await
+        .expect("candidate lock should succeed");
+        assert!(!outcome.transitioned);
         let current = get_gathering_by_id(&pool, gathering_id)
             .await
             .expect("gathering should load");
         assert_eq!(current.status, "active");
         assert!(!current.is_locked);
         assert_eq!(current.expires_at, extended_until);
+    }
+
+    #[tokio::test]
+    async fn stale_request_expiry_does_not_override_a_deadline_extension() {
+        let database_path = format!("/tmp/letsorder-request-locking-test-{}.db", Uuid::new_v4());
+        let pool = db::connect(&format!("sqlite://{database_path}?mode=rwc"))
+            .await
+            .expect("test database should connect");
+        let gathering_id = Uuid::new_v4();
+        let expired_at = Utc::now() - Duration::minutes(1);
+        let extended_until = Utc::now() + Duration::hours(1);
+
+        sqlx::query(
+            r#"
+            INSERT INTO gatherings (
+                id, title, invite_code, status, is_locked, expires_at, created_at, updated_at
+            )
+            VALUES (?, 'Request expiry race', ?, 'active', 0, ?, ?, ?)
+            "#,
+        )
+        .bind(gathering_id.to_string())
+        .bind(format!("request-expiry-{}", gathering_id.simple()))
+        .bind(expired_at)
+        .bind(Utc::now())
+        .bind(Utc::now())
+        .execute(&pool)
+        .await
+        .expect("gathering should insert");
+
+        let stale = get_gathering_by_id(&pool, gathering_id)
+            .await
+            .expect("stale gathering should load");
+        sqlx::query("UPDATE gatherings SET expires_at = ?, updated_at = ? WHERE id = ?")
+            .bind(extended_until)
+            .bind(Utc::now())
+            .bind(gathering_id.to_string())
+            .execute(&pool)
+            .await
+            .expect("deadline should extend");
+
+        let outcome = sync_expired_gathering(&pool, stale)
+            .await
+            .expect("expiry synchronization should succeed");
+        assert!(!outcome.transitioned);
+        assert_eq!(outcome.gathering.status, "active");
+        assert!(!outcome.gathering.is_locked);
+        assert_eq!(outcome.gathering.expires_at, extended_until);
     }
 }
