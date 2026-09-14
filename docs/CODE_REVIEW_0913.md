@@ -246,6 +246,15 @@ Model loading, error, and genuine empty states separately for every business-cri
 
 Add component or browser tests covering authorization errors, not-found responses, server errors, and network failures.
 
+#### Remediation update — 2026-09-14
+
+Status: Resolved.
+
+- Review-page menu, rating, and photo queries now render independent loading and failure states. Empty-menu, no-rating, and empty-photo messages appear only after the corresponding query succeeds.
+- Host-page participant and activity queries no longer convert failed responses into zero counts or empty history. Each failure has an explicit retry action.
+- The active-gathering page now renders its empty state only after a successful response and exposes a retry action when loading fails.
+- Added Playwright coverage for authorization failures, server failures, and aborted network requests across the review, host, and active-gathering pages. The tests verify that error and empty states cannot appear simultaneously and that retry controls issue a new request.
+
 ---
 
 ### P2.4 — Several business mutations and their activity logs are not atomic

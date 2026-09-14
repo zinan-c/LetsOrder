@@ -470,7 +470,13 @@ export default function HostDashboardPage() {
         <div className="panel-header">
           <div>
             <p className="card-kicker">Participants</p>
-            <h2>{participants.length} joined</h2>
+            <h2>
+              {participantsQuery.isLoading
+                ? 'Loading participants'
+                : participantsQuery.isError
+                  ? 'Participants unavailable'
+                  : `${participants.length} joined`}
+            </h2>
           </div>
           <StatusPill tone={gatheringPhase === 'active' ? 'warm' : 'neutral'}>
             {gatheringPhase === 'archived'
@@ -480,8 +486,18 @@ export default function HostDashboardPage() {
                 : 'Active'}
           </StatusPill>
         </div>
-        <ParticipantList participants={recentParticipants} />
-        {participants.length > 4 ? (
+        {participantsQuery.isError ? (
+          <div>
+            <p className="error">Could not load participants.</p>
+            <button type="button" onClick={() => void participantsQuery.refetch()}>
+              Retry participants
+            </button>
+          </div>
+        ) : null}
+        {participantsQuery.isSuccess ? (
+          <ParticipantList participants={recentParticipants} />
+        ) : null}
+        {participantsQuery.isSuccess && participants.length > 4 ? (
           <button
             className="ghost-button panel-more-button"
             type="button"
@@ -499,8 +515,21 @@ export default function HostDashboardPage() {
             <h2>Recent changes</h2>
           </div>
         </div>
-        <ActivityList logs={recentActivityLogs} />
-        {activityLogs.length > 4 ? (
+        {activityQuery.isLoading ? (
+          <p className="empty-panel-note">Loading recent activity...</p>
+        ) : null}
+        {activityQuery.isError ? (
+          <div>
+            <p className="error">Could not load recent activity.</p>
+            <button type="button" onClick={() => void activityQuery.refetch()}>
+              Retry activity
+            </button>
+          </div>
+        ) : null}
+        {activityQuery.isSuccess ? (
+          <ActivityList logs={recentActivityLogs} />
+        ) : null}
+        {activityQuery.isSuccess && activityLogs.length > 4 ? (
           <button
             className="ghost-button panel-more-button"
             type="button"

@@ -210,11 +210,35 @@ export default function ReviewPage() {
             <h2>What made it to the table</h2>
           </div>
         </div>
-        <div className="dish-list final-menu-list">
+        {menuItemsQuery.isLoading ? (
+          <p className="empty-panel-note">Loading the final menu...</p>
+        ) : null}
+        {menuItemsQuery.isError ? (
+          <div>
+            <p className="error">Could not load the final menu.</p>
+            <button type="button" onClick={() => void menuItemsQuery.refetch()}>
+              Retry final menu
+            </button>
+          </div>
+        ) : null}
+        {ratingsQuery.isError ? (
+          <div>
+            <p className="error">Could not load dish ratings.</p>
+            <button type="button" onClick={() => void ratingsQuery.refetch()}>
+              Retry ratings
+            </button>
+          </div>
+        ) : null}
+        {menuItemsQuery.isSuccess ? (
+          <div className="dish-list final-menu-list">
           {finalMenuItems.map((item) => {
             const rating = ratingsByMenuItem.get(item.id);
             const averageRating =
-              typeof rating?.average_rating === 'number'
+              ratingsQuery.isLoading
+                ? 'Loading...'
+                : ratingsQuery.isError
+                  ? 'Unavailable'
+                  : typeof rating?.average_rating === 'number'
                 ? rating.average_rating.toFixed(1)
                 : 'No ratings yet';
 
@@ -226,7 +250,11 @@ export default function ReviewPage() {
                     <p className="card-kicker">Rating</p>
                     <strong>{averageRating}</strong>
                     <span>
-                      {rating?.rating_count
+                      {ratingsQuery.isLoading
+                        ? 'Loading ratings'
+                        : ratingsQuery.isError
+                          ? 'Ratings could not be loaded'
+                          : rating?.rating_count
                         ? `${rating.rating_count} rating${rating.rating_count === 1 ? '' : 's'}`
                         : 'Be the first to rate'}
                     </span>
@@ -247,7 +275,9 @@ export default function ReviewPage() {
                               ? 'star-button active'
                               : 'star-button'
                           }
-                          disabled={ratingMutation.isPending}
+                          disabled={
+                            ratingMutation.isPending || !ratingsQuery.isSuccess
+                          }
                           key={score}
                           type="button"
                           onClick={() =>
@@ -269,7 +299,8 @@ export default function ReviewPage() {
           {finalMenuItems.length === 0 ? (
             <p className="empty-panel-note">No final menu items yet.</p>
           ) : null}
-        </div>
+          </div>
+        ) : null}
         {ratingMutation.isError ? (
           <p className="error">Could not save this rating.</p>
         ) : null}
@@ -315,12 +346,23 @@ export default function ReviewPage() {
         {photoDeleteMutation.isError ? (
           <p className="error">Could not delete this photo.</p>
         ) : null}
-        {uploadedPhotos.length === 0 ? (
+        {photosQuery.isLoading ? (
+          <p className="empty-panel-note">Loading photos...</p>
+        ) : null}
+        {photosQuery.isError ? (
+          <div>
+            <p className="error">Could not load photos.</p>
+            <button type="button" onClick={() => void photosQuery.refetch()}>
+              Retry photos
+            </button>
+          </div>
+        ) : null}
+        {photosQuery.isSuccess && uploadedPhotos.length === 0 ? (
           <p className="empty-panel-note">
             Are you ready to take notes of the photos?
           </p>
         ) : null}
-        {uploadedPhotos.length > 0 ? (
+        {photosQuery.isSuccess && uploadedPhotos.length > 0 ? (
           <div className="photo-grid">
             {uploadedPhotos.map((photo) => (
               <article className="photo-card uploaded-photo-card" key={photo.id}>

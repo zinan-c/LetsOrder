@@ -49,15 +49,24 @@ export default function JoinGatheringPage() {
       ) : null}
 
       {activeGatheringsQuery.isError ? (
-        <p className="error">Could not load active gatherings.</p>
+        <div>
+          <p className="error">Could not load active gatherings.</p>
+          <button
+            type="button"
+            onClick={() => void activeGatheringsQuery.refetch()}
+          >
+            Retry active gatherings
+          </button>
+        </div>
       ) : null}
 
-      {!activeGatheringsQuery.isLoading && activeGatherings.length === 0 ? (
+      {activeGatheringsQuery.isSuccess && activeGatherings.length === 0 ? (
         <p className="empty-panel-note">No active gatherings are open right now.</p>
       ) : null}
 
-      <div className="join-gathering-list">
-        {activeGatherings.map((gathering) => (
+      {activeGatheringsQuery.isSuccess ? (
+        <div className="join-gathering-list">
+          {activeGatherings.map((gathering) => (
           <article className="join-gathering-card" key={gathering.id}>
             <div>
               <div className="join-gathering-title-row">
@@ -79,8 +88,9 @@ export default function JoinGatheringPage() {
               {joinMutation.isPending ? 'Joining...' : 'Join gathering'}
             </button>
           </article>
-        ))}
-      </div>
+          ))}
+        </div>
+      ) : null}
 
       {joinMutation.isError ? (
         <p className="error">Could not join this gathering. Please try again.</p>
