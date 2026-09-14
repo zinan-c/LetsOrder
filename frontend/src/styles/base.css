@@ -223,6 +223,28 @@ h1 {
   color: #b91c1c;
 }
 
+.session-status {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1rem;
+  margin: 0.5rem 0 1rem;
+  padding: 0.85rem 1rem;
+  border: 1px solid #fecaca;
+  border-radius: 1rem;
+  color: #991b1b;
+  background: #fef2f2;
+}
+
+.session-status p {
+  margin: 0;
+  line-height: 1.45;
+}
+
+.session-status button {
+  flex: 0 0 auto;
+}
+
 .success {
   color: #15803d;
   font-weight: 800;
@@ -250,4 +272,3 @@ h1 {
   transform: translateX(-50%);
   white-space: nowrap;
 }
-

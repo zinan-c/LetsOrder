@@ -11,6 +11,7 @@ import JoinGatheringPage from './pages/JoinGatheringPage';
 import AuthModal from './components/AuthModal';
 import RequireAuth from './components/RequireAuth';
 import PageCard from './components/PageCard';
+import { ApiError } from './api/client';
 import { getMe, login, register } from './api/auth';
 import type { User } from './types/auth';
 import useRealtimeRefresh from './hooks/useRealtimeRefresh';
@@ -27,6 +28,14 @@ function inviteCodeFromPath(pathname: string) {
   return match?.[1];
 }
 
+const SESSION_RETRY_DELAYS_MS = [1000, 2000, 4000];
+const SESSION_RECOVERY_MESSAGE =
+  'We could not verify your session. Your saved login is still here.';
+
+function isDefinitiveSessionFailure(error: unknown) {
+  return error instanceof ApiError && error.status === 401;
+}
+
 export default function App() {
   const location = useLocation();
   const queryClient = useQueryClient();
@@ -36,6 +45,8 @@ export default function App() {
   const [password, setPassword] = useState('');
   const [displayName, setDisplayName] = useState('');
   const [generatedPassword, setGeneratedPassword] = useState<string | null>(null);
+  const [sessionCheckVersion, setSessionCheckVersion] = useState(0);
+  const [sessionError, setSessionError] = useState<string | null>(null);
   const [isCheckingSession, setIsCheckingSession] = useState(() =>
     Boolean(getAuthToken()),
   );
@@ -86,29 +97,59 @@ export default function App() {
     const token = getAuthToken();
     if (!token) {
       setCurrentUser(null);
+      setSessionError(null);
       setIsCheckingSession(false);
       return;
     }
 
     let ignore = false;
+    let retryTimeout: number | undefined;
+
+    function waitBeforeRetry(delay: number) {
+      return new Promise<void>((resolve) => {
+        retryTimeout = window.setTimeout(resolve, delay);
+      });
+    }
 
     async function validateSession() {
       setIsCheckingSession(true);
-      try {
-        const response = await getMe();
-        if (ignore) {
-          return;
-        }
+      setSessionError(null);
 
-        setAuthSession(token, response.user);
-        setCurrentUser(response.user);
-      } catch {
-        if (!ignore) {
-          clearAuthSession();
-          setCurrentUser(null);
-        }
-      } finally {
-        if (!ignore) {
+      for (let attempt = 0; attempt <= SESSION_RETRY_DELAYS_MS.length; attempt += 1) {
+        try {
+          const response = await getMe();
+          if (ignore) {
+            return;
+          }
+
+          setAuthSession(token, response.user);
+          setCurrentUser(response.user);
+          setSessionError(null);
+          setIsCheckingSession(false);
+          return;
+        } catch (error) {
+          if (ignore) {
+            return;
+          }
+
+          if (isDefinitiveSessionFailure(error)) {
+            clearAuthSession();
+            setCurrentUser(null);
+            setSessionError(null);
+            setIsCheckingSession(false);
+            return;
+          }
+
+          const retryDelay = SESSION_RETRY_DELAYS_MS[attempt];
+          if (retryDelay !== undefined) {
+            await waitBeforeRetry(retryDelay);
+            if (ignore) {
+              return;
+            }
+            continue;
+          }
+
+          setSessionError(SESSION_RECOVERY_MESSAGE);
           setIsCheckingSession(false);
         }
       }
@@ -118,8 +159,16 @@ export default function App() {
 
     return () => {
       ignore = true;
+      if (retryTimeout !== undefined) {
+        window.clearTimeout(retryTimeout);
+      }
     };
-  }, []);
+  }, [sessionCheckVersion]);
+
+  function retrySessionCheck() {
+    setSessionError(null);
+    setSessionCheckVersion((version) => version + 1);
+  }
 
   function handleLogin(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -147,6 +196,14 @@ export default function App() {
       </header>
 
       <main>
+        {sessionError ? (
+          <div className="session-status" role="alert">
+            <p>{SESSION_RECOVERY_MESSAGE} Check your connection and try again.</p>
+            <button type="button" onClick={retrySessionCheck}>
+              Retry
+            </button>
+          </div>
+        ) : null}
         <Routes>
           <Route
             path="/"

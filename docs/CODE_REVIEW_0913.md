@@ -382,6 +382,14 @@ Clear the stored session only for definitive authentication failures such as HTT
 
 Add tests for 401, 500, timeout, and offline startup behavior.
 
+#### Remediation update — 2026-09-15
+
+Status: Resolved.
+
+- Startup session validation now clears saved authentication only when `/me` returns HTTP 401. Authorization, server, and network failures preserve the stored token and user state.
+- Transient validation failures retry with bounded one-, two-, and four-second delays. After the retry budget is exhausted, the application exits the blocking startup state and presents a recovery banner with a manual retry action.
+- Added isolated Playwright coverage proving that a 401 removes the saved session while HTTP 500 and offline requests preserve it and expose recovery controls.
+
 ---
 
 ### P2.9 — Password update paths trim whitespace, while login verifies the exact input
