@@ -51,7 +51,7 @@ export default function ReviewPage() {
   const ratingsQuery = useQuery({
     queryKey: queryKeys.menuRatings(gathering?.id),
     queryFn: () => listMenuRatings(gathering?.id ?? ''),
-    enabled: Boolean(gathering?.id && gatheringPhase === 'locked'),
+    enabled: Boolean(gathering?.id && isReviewable),
     retry: false,
   });
   const ratingsByMenuItem = new Map(

@@ -459,6 +459,16 @@ Enforce the locked-phase rule in the endpoint, or explicitly revise the product 
 
 Add tests for active, locked, reopened, and archived states.
 
+#### Remediation update — 2026-09-15
+
+Status: Resolved.
+
+- Rating-summary reads now check the gathering lifecycle and fetch the summaries within one database transaction.
+- Summaries are visible while a gathering is locked and remain visible in its archived historical review. Active and draft gatherings are rejected.
+- Reopening a gathering preserves existing ratings but hides their summaries until the gathering is locked or archived again, preventing prior results from influencing renewed menu editing.
+- The review page requests archived summaries in read-only mode, while rating mutations remain available only during the locked phase.
+- Added service-level regression coverage for draft, active, locked, reopened, and archived transitions, including preservation and restored visibility of an existing rating.
+
 ---
 
 ### P2.12 — Invite-code allocation uses a check-then-insert sequence

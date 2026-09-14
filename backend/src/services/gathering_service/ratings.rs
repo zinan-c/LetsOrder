@@ -4,17 +4,19 @@ use uuid::Uuid;
 use crate::{
     db::DbPool,
     errors::{AppError, AppResult},
-    models::{MenuItemRatingSummary, MenuItemRatingSummaryRow, RateMenuItemRequest},
+    models::{Gathering, MenuItemRatingSummary, MenuItemRatingSummaryRow, RateMenuItemRequest},
 };
 
-use super::common::{get_gathering_by_id, insert_activity_log_tx};
+use super::common::{get_gathering_by_id_tx, insert_activity_log_tx};
 
 pub async fn list_menu_ratings(
     pool: &DbPool,
     gathering_id: Uuid,
     participant_id: Option<Uuid>,
 ) -> AppResult<Vec<MenuItemRatingSummary>> {
-    get_gathering_by_id(pool, gathering_id).await?;
+    let mut transaction = pool.begin().await?;
+    let gathering = get_gathering_by_id_tx(&mut transaction, gathering_id).await?;
+    ensure_rating_summaries_visible(&gathering)?;
 
     let rows = sqlx::query_as::<_, MenuItemRatingSummaryRow>(
         r#"
@@ -32,10 +34,21 @@ pub async fn list_menu_ratings(
     )
     .bind(participant_id.map(|id| id.to_string()))
     .bind(gathering_id.to_string())
-    .fetch_all(pool)
+    .fetch_all(&mut *transaction)
     .await?;
+    transaction.commit().await?;
 
     rows.into_iter().map(TryInto::try_into).collect()
+}
+
+fn ensure_rating_summaries_visible(gathering: &Gathering) -> AppResult<()> {
+    let visible =
+        gathering.status == "archived" || (gathering.status == "locked" && gathering.is_locked);
+    if visible {
+        Ok(())
+    } else {
+        Err(AppError::Forbidden)
+    }
 }
 
 pub async fn rate_menu_item(
@@ -128,7 +141,141 @@ mod tests {
 
     use crate::{db, errors::AppError, models::RateMenuItemRequest};
 
-    use super::rate_menu_item;
+    use super::{list_menu_ratings, rate_menu_item};
+
+    #[tokio::test]
+    async fn rating_summaries_follow_gathering_lifecycle_visibility() {
+        let database_path = format!(
+            "/tmp/letsorder-rating-visibility-test-{}.db",
+            Uuid::new_v4()
+        );
+        let pool = db::connect(&format!("sqlite://{database_path}?mode=rwc"))
+            .await
+            .expect("test database should connect");
+        let gathering_id = Uuid::new_v4();
+        let participant_id = Uuid::new_v4();
+        let menu_item_id = Uuid::new_v4();
+        let rating_id = Uuid::new_v4();
+        let now = Utc::now();
+
+        sqlx::query(
+            r#"
+            INSERT INTO gatherings (
+                id, title, invite_code, status, is_locked, expires_at, created_at, updated_at
+            )
+            VALUES (?, 'Rating visibility', ?, 'active', 0, ?, ?, ?)
+            "#,
+        )
+        .bind(gathering_id.to_string())
+        .bind(format!("rating-visibility-{}", gathering_id.simple()))
+        .bind(now)
+        .bind(now)
+        .bind(now)
+        .execute(&pool)
+        .await
+        .expect("gathering should insert");
+        sqlx::query(
+            r#"
+            INSERT INTO participants (
+                id, gathering_id, display_name, role, access_token_hash,
+                joined_at, created_at, updated_at
+            )
+            VALUES (?, ?, 'Rating Viewer', 'participant', '', ?, ?, ?)
+            "#,
+        )
+        .bind(participant_id.to_string())
+        .bind(gathering_id.to_string())
+        .bind(now)
+        .bind(now)
+        .bind(now)
+        .execute(&pool)
+        .await
+        .expect("participant should insert");
+        sqlx::query(
+            r#"
+            INSERT INTO menu_items (
+                id, gathering_id, created_by, name, quantity, status, created_at, updated_at
+            )
+            VALUES (?, ?, ?, 'Visibility test dish', 1, 'planned', ?, ?)
+            "#,
+        )
+        .bind(menu_item_id.to_string())
+        .bind(gathering_id.to_string())
+        .bind(participant_id.to_string())
+        .bind(now)
+        .bind(now)
+        .execute(&pool)
+        .await
+        .expect("menu item should insert");
+
+        let active_result = list_menu_ratings(&pool, gathering_id, Some(participant_id)).await;
+        assert!(matches!(active_result, Err(AppError::Forbidden)));
+
+        sqlx::query("UPDATE gatherings SET status = 'draft', is_locked = 0 WHERE id = ?")
+            .bind(gathering_id.to_string())
+            .execute(&pool)
+            .await
+            .expect("gathering should enter draft state");
+        let draft_result = list_menu_ratings(&pool, gathering_id, Some(participant_id)).await;
+        assert!(matches!(draft_result, Err(AppError::Forbidden)));
+
+        sqlx::query("UPDATE gatherings SET status = 'locked', is_locked = 1 WHERE id = ?")
+            .bind(gathering_id.to_string())
+            .execute(&pool)
+            .await
+            .expect("gathering should lock");
+        let locked_result = list_menu_ratings(&pool, gathering_id, Some(participant_id))
+            .await
+            .expect("locked gathering ratings should be visible");
+        assert_eq!(locked_result.len(), 1);
+        assert_eq!(locked_result[0].rating_count, 0);
+
+        sqlx::query(
+            r#"
+            INSERT INTO menu_item_ratings (
+                id, menu_item_id, participant_id, rating, created_at, updated_at
+            )
+            VALUES (?, ?, ?, 4, ?, ?)
+            "#,
+        )
+        .bind(rating_id.to_string())
+        .bind(menu_item_id.to_string())
+        .bind(participant_id.to_string())
+        .bind(now)
+        .bind(now)
+        .execute(&pool)
+        .await
+        .expect("rating should insert");
+
+        let rated_locked_result = list_menu_ratings(&pool, gathering_id, Some(participant_id))
+            .await
+            .expect("locked rating summaries should include ratings");
+        assert_eq!(rated_locked_result[0].rating_count, 1);
+        assert_eq!(rated_locked_result[0].average_rating, Some(4.0));
+        assert_eq!(rated_locked_result[0].my_rating, Some(4));
+
+        sqlx::query(
+            "UPDATE gatherings SET status = 'active', is_locked = 0, locked_at = NULL WHERE id = ?",
+        )
+        .bind(gathering_id.to_string())
+        .execute(&pool)
+        .await
+        .expect("gathering should reopen");
+        let reopened_result = list_menu_ratings(&pool, gathering_id, Some(participant_id)).await;
+        assert!(matches!(reopened_result, Err(AppError::Forbidden)));
+
+        sqlx::query("UPDATE gatherings SET status = 'archived', is_locked = 0 WHERE id = ?")
+            .bind(gathering_id.to_string())
+            .execute(&pool)
+            .await
+            .expect("gathering should archive");
+        let archived_result = list_menu_ratings(&pool, gathering_id, Some(participant_id))
+            .await
+            .expect("archived rating summaries should remain visible");
+        assert_eq!(archived_result[0].rating_count, 1);
+        assert_eq!(archived_result[0].average_rating, Some(4.0));
+        assert_eq!(archived_result[0].my_rating, Some(4));
+    }
 
     #[tokio::test]
     async fn rating_waiting_on_reopen_rechecks_the_locked_phase() {
