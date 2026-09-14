@@ -16,8 +16,8 @@ pub use gatherings::{
 pub use locking::{lock_expired_gatherings, lock_gathering, sync_expired_gathering};
 pub use menu_items::{create_menu_item, list_menu_items, menu_item_gathering_id, update_menu_item};
 pub use photos::{
-    MAX_PHOTO_BYTES, MAX_PHOTO_REQUEST_BYTES, delete_photo, list_photos, update_photo_caption,
-    upload_photo,
+    MAX_PHOTO_BYTES, MAX_PHOTO_REQUEST_BYTES, cleanup_deleted_photo_files, delete_photo,
+    list_photos, update_photo_caption, upload_photo,
 };
 pub use ratings::{list_menu_ratings, rate_menu_item};
 pub use recommendations::list_dish_recommendations;

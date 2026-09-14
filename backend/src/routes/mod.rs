@@ -24,6 +24,7 @@ pub struct AppState {
     pub pool: DbPool,
     pub realtime_tx: broadcast::Sender<RealtimeEvent>,
     pub login_limiter: LoginRateLimiter,
+    pub register_limiter: RegisterRateLimiter,
 }
 
 #[derive(Clone, Default)]
@@ -76,6 +77,69 @@ impl LoginRateLimiter {
     }
 }
 
+#[derive(Clone, Default)]
+pub struct RegisterRateLimiter {
+    attempts: Arc<Mutex<HashMap<String, RegisterAttempt>>>,
+}
+
+struct RegisterAttempt {
+    attempts: u32,
+    window_started: Instant,
+}
+
+impl RegisterRateLimiter {
+    pub const MAX_ATTEMPTS: u32 = 20;
+    const GLOBAL_MAX_ATTEMPTS: u32 = 120;
+    const WINDOW: Duration = Duration::from_secs(60);
+
+    /// Atomically consume one registration attempt for `key` if its window has room.
+    pub fn try_acquire(&self, key: &str) -> bool {
+        let Ok(mut attempts) = self.attempts.lock() else {
+            return true;
+        };
+        let now = Instant::now();
+        attempts.retain(|_, attempt| attempt.window_started + Self::WINDOW > now);
+
+        let client_key = format!("client:{key}");
+        let global_attempts = attempts.get("global").map_or(0, |attempt| attempt.attempts);
+        let client_attempts = attempts
+            .get(&client_key)
+            .map_or(0, |attempt| attempt.attempts);
+        if global_attempts >= Self::GLOBAL_MAX_ATTEMPTS || client_attempts >= Self::MAX_ATTEMPTS {
+            return false;
+        }
+
+        for limit_key in ["global".to_string(), client_key] {
+            let attempt = attempts.entry(limit_key).or_insert(RegisterAttempt {
+                attempts: 0,
+                window_started: now,
+            });
+            attempt.attempts += 1;
+        }
+        true
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::RegisterRateLimiter;
+
+    #[test]
+    fn registration_limiter_enforces_client_and_global_budgets() {
+        let limiter = RegisterRateLimiter::default();
+
+        for _ in 0..RegisterRateLimiter::MAX_ATTEMPTS {
+            assert!(limiter.try_acquire("client-a"));
+        }
+        assert!(!limiter.try_acquire("client-a"));
+
+        for client_index in 0..100 {
+            assert!(limiter.try_acquire(&format!("client-{client_index}")));
+        }
+        assert!(!limiter.try_acquire("another-client"));
+    }
+}
+
 #[derive(Clone, Debug, Serialize)]
 pub struct RealtimeEvent {
     pub event: String,
@@ -87,6 +151,7 @@ pub fn router(pool: DbPool, realtime_tx: broadcast::Sender<RealtimeEvent>) -> Ro
         pool,
         realtime_tx,
         login_limiter: LoginRateLimiter::default(),
+        register_limiter: RegisterRateLimiter::default(),
     };
 
     Router::new()

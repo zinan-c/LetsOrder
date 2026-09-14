@@ -13,7 +13,7 @@ use crate::{
 };
 
 use super::common::{
-    ensure_user_can_manage, get_gathering_by_id, get_participant_by_id, insert_activity_log,
+    ensure_user_can_manage, get_gathering_by_id, get_gathering_by_id_tx, get_participant_by_id,
     insert_activity_log_tx, unique_invite_code,
 };
 
@@ -141,9 +141,8 @@ pub async fn claim_host(
             .await?;
 
     if let Some((participant_id,)) = existing_participant {
-        let participant_uuid = Uuid::parse_str(&participant_id).map_err(|error| {
-            AppError::Validation(format!("invalid participant id: {error}"))
-        })?;
+        let participant_uuid = Uuid::parse_str(&participant_id)
+            .map_err(|error| AppError::Validation(format!("invalid participant id: {error}")))?;
         let now = Utc::now();
         sqlx::query(
             "UPDATE participants SET role = 'host', display_name = ?, updated_at = ? WHERE id = ?",
@@ -373,6 +372,7 @@ pub async fn archive_gathering(
     ensure_user_can_manage(pool, gathering_id, actor).await?;
 
     let now = Utc::now();
+    let mut transaction = pool.begin().await?;
 
     let result = sqlx::query(
         r#"
@@ -386,15 +386,15 @@ pub async fn archive_gathering(
     .bind(now)
     .bind(now)
     .bind(gathering_id.to_string())
-    .execute(pool)
+    .execute(&mut *transaction)
     .await?;
 
     if result.rows_affected() == 0 {
         return Err(AppError::NotFound);
     }
 
-    insert_activity_log(
-        pool,
+    insert_activity_log_tx(
+        &mut transaction,
         gathering_id,
         None,
         "gathering_archived",
@@ -404,7 +404,9 @@ pub async fn archive_gathering(
     )
     .await?;
 
-    get_gathering_by_id(pool, gathering_id).await
+    let gathering = get_gathering_by_id_tx(&mut transaction, gathering_id).await?;
+    transaction.commit().await?;
+    Ok(gathering)
 }
 
 pub async fn update_gathering_deadline(
@@ -414,7 +416,8 @@ pub async fn update_gathering_deadline(
     actor: &User,
 ) -> AppResult<Gathering> {
     ensure_user_can_manage(pool, gathering_id, actor).await?;
-    let current = get_gathering_by_id(pool, gathering_id).await?;
+    let mut transaction = pool.begin().await?;
+    let current = get_gathering_by_id_tx(&mut transaction, gathering_id).await?;
     if current.status == "archived" {
         return Err(AppError::Conflict(serde_json::json!({
             "error": "archived gatherings cannot be reopened"
@@ -442,12 +445,12 @@ pub async fn update_gathering_deadline(
     .bind(now)
     .bind(now)
     .bind(gathering_id.to_string())
-    .execute(pool)
+    .execute(&mut *transaction)
     .await?;
 
     if current.is_locked && !should_lock {
-        insert_activity_log(
-            pool,
+        insert_activity_log_tx(
+            &mut transaction,
             gathering_id,
             None,
             "menu_reopened",
@@ -472,8 +475,8 @@ pub async fn update_gathering_deadline(
         .await?;
     }
 
-    insert_activity_log(
-        pool,
+    insert_activity_log_tx(
+        &mut transaction,
         gathering_id,
         None,
         "gathering_deadline_updated",
@@ -497,7 +500,9 @@ pub async fn update_gathering_deadline(
     )
     .await?;
 
-    get_gathering_by_id(pool, gathering_id).await
+    let gathering = get_gathering_by_id_tx(&mut transaction, gathering_id).await?;
+    transaction.commit().await?;
+    Ok(gathering)
 }
 
 pub async fn list_participants(pool: &DbPool, gathering_id: Uuid) -> AppResult<Vec<Participant>> {
@@ -520,4 +525,162 @@ pub async fn list_participants(pool: &DbPool, gathering_id: Uuid) -> AppResult<V
     .await?;
 
     rows.into_iter().map(TryInto::try_into).collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use chrono::{Duration, Utc};
+    use uuid::Uuid;
+
+    use crate::{db, models::User};
+
+    use super::{archive_gathering, update_gathering_deadline};
+    use crate::models::UpdateGatheringRequest;
+
+    fn admin_user() -> User {
+        let now = Utc::now();
+        User {
+            id: Uuid::new_v4(),
+            username: "suite-admin".to_string(),
+            display_name: "suite-admin".to_string(),
+            role: "admin".to_string(),
+            created_at: now,
+            updated_at: now,
+        }
+    }
+
+    async fn insert_gathering(
+        pool: &db::DbPool,
+        gathering_id: Uuid,
+        status: &str,
+        is_locked: bool,
+        expires_at: chrono::DateTime<Utc>,
+    ) {
+        let now = Utc::now();
+        sqlx::query(
+            r#"
+            INSERT INTO gatherings (
+                id, title, invite_code, status, is_locked, expires_at, locked_at,
+                created_at, updated_at
+            )
+            VALUES (?, 'Transaction test', ?, ?, ?, ?, ?, ?, ?)
+            "#,
+        )
+        .bind(gathering_id.to_string())
+        .bind(format!("transaction-{}", gathering_id.simple()))
+        .bind(status)
+        .bind(is_locked)
+        .bind(expires_at)
+        .bind((is_locked).then_some(now))
+        .bind(now)
+        .bind(now)
+        .execute(pool)
+        .await
+        .expect("gathering should insert");
+    }
+
+    #[tokio::test]
+    async fn archive_rolls_back_when_activity_log_fails() {
+        let database_path = format!("/tmp/letsorder-gathering-archive-tx-{}.db", Uuid::new_v4());
+        let pool = db::connect(&format!("sqlite://{database_path}?mode=rwc"))
+            .await
+            .expect("test database should connect");
+        let gathering_id = Uuid::new_v4();
+        insert_gathering(
+            &pool,
+            gathering_id,
+            "active",
+            false,
+            Utc::now() + Duration::hours(1),
+        )
+        .await;
+
+        sqlx::query(
+            r#"
+            CREATE TRIGGER fail_archive_activity
+            BEFORE INSERT ON activity_logs
+            WHEN NEW.action = 'gathering_archived'
+            BEGIN
+                SELECT RAISE(ABORT, 'injected activity log failure');
+            END
+            "#,
+        )
+        .execute(&pool)
+        .await
+        .expect("failure trigger should create");
+
+        let result = archive_gathering(&pool, gathering_id, &admin_user()).await;
+        assert!(result.is_err());
+
+        let state: (String, Option<chrono::DateTime<Utc>>) =
+            sqlx::query_as("SELECT status, archived_at FROM gatherings WHERE id = ?")
+                .bind(gathering_id.to_string())
+                .fetch_one(&pool)
+                .await
+                .expect("gathering should query");
+        assert_eq!(state, ("active".to_string(), None));
+
+        let activity_count: (i64,) =
+            sqlx::query_as("SELECT COUNT(*) FROM activity_logs WHERE gathering_id = ?")
+                .bind(gathering_id.to_string())
+                .fetch_one(&pool)
+                .await
+                .expect("activity logs should query");
+        assert_eq!(activity_count.0, 0);
+    }
+
+    #[tokio::test]
+    async fn deadline_update_rolls_back_when_activity_log_fails() {
+        let database_path = format!("/tmp/letsorder-gathering-deadline-tx-{}.db", Uuid::new_v4());
+        let pool = db::connect(&format!("sqlite://{database_path}?mode=rwc"))
+            .await
+            .expect("test database should connect");
+        let gathering_id = Uuid::new_v4();
+        let previous_expires_at = Utc::now() - Duration::hours(1);
+        insert_gathering(&pool, gathering_id, "locked", true, previous_expires_at).await;
+
+        sqlx::query(
+            r#"
+            CREATE TRIGGER fail_deadline_activity
+            BEFORE INSERT ON activity_logs
+            WHEN NEW.action = 'gathering_deadline_updated'
+            BEGIN
+                SELECT RAISE(ABORT, 'injected activity log failure');
+            END
+            "#,
+        )
+        .execute(&pool)
+        .await
+        .expect("failure trigger should create");
+
+        let requested_expires_at = Utc::now() + Duration::hours(1);
+        let result = update_gathering_deadline(
+            &pool,
+            gathering_id,
+            UpdateGatheringRequest {
+                expires_at: requested_expires_at,
+            },
+            &admin_user(),
+        )
+        .await;
+        assert!(result.is_err());
+
+        let state: (String, bool, chrono::DateTime<Utc>) =
+            sqlx::query_as("SELECT status, is_locked, expires_at FROM gatherings WHERE id = ?")
+                .bind(gathering_id.to_string())
+                .fetch_one(&pool)
+                .await
+                .expect("gathering should query");
+        assert_eq!(state.0, "locked");
+        assert!(state.1);
+        assert_eq!(state.2, previous_expires_at);
+
+        let activity_count: (i64,) =
+            sqlx::query_as("SELECT COUNT(*) FROM activity_logs WHERE gathering_id = ?")
+                .bind(gathering_id.to_string())
+                .fetch_one(&pool)
+                .await
+                .expect("activity logs should query");
+        assert_eq!(activity_count.0, 0);
+    }
 }

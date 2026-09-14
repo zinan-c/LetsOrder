@@ -825,7 +825,7 @@ async fn photo_upload_enforces_the_eight_mib_file_boundary() {
     for (label, file_size, expected_status) in [
         ("below", max_file_size - 1, StatusCode::OK),
         ("at", max_file_size, StatusCode::OK),
-        ("above", max_file_size + 1, StatusCode::BAD_REQUEST),
+        ("above", max_file_size + 1, StatusCode::PAYLOAD_TOO_LARGE),
     ] {
         let boundary = format!("letsorder-photo-{label}");
         let response = app
@@ -1046,7 +1046,11 @@ async fn host_claim_is_single_use_and_bound_to_authenticated_user() {
         host_user["user"]["id"].as_str()
     );
     assert_eq!(participants[0].2, "host");
-    assert!(participants.iter().all(|participant| participant.1.is_some()));
+    assert!(
+        participants
+            .iter()
+            .all(|participant| participant.1.is_some())
+    );
 
     let gathering_created_actor: (Option<String>,) = sqlx::query_as(
         "SELECT actor_id FROM activity_logs WHERE gathering_id = ? AND action = 'gathering_created'",
@@ -1146,6 +1150,32 @@ async fn login_attempts_are_rate_limited_per_username() {
         "/api/auth/login",
         None,
         json!({ "username": "rate-limit-user", "password": "wrong" }),
+    )
+    .await;
+    assert_eq!(blocked_status, StatusCode::TOO_MANY_REQUESTS);
+}
+
+#[tokio::test]
+async fn registration_attempts_are_rate_limited_per_client() {
+    let (app, _) = test_app().await;
+    for _ in 0..20 {
+        let (status, _) = request_json(
+            &app,
+            Method::POST,
+            "/api/auth/register",
+            None,
+            json!({ "display_name": "" }),
+        )
+        .await;
+        assert_eq!(status, StatusCode::BAD_REQUEST);
+    }
+
+    let (blocked_status, _) = request_json(
+        &app,
+        Method::POST,
+        "/api/auth/register",
+        None,
+        json!({ "display_name": "Blocked Registration" }),
     )
     .await;
     assert_eq!(blocked_status, StatusCode::TOO_MANY_REQUESTS);
@@ -1783,11 +1813,10 @@ async fn menu_update_waiting_on_a_lock_rechecks_the_gathering_state() {
     let (status, _) = update_task.await.expect("update task should complete");
     assert_eq!(status, StatusCode::FORBIDDEN);
 
-    let item: (String, i64) =
-        sqlx::query_as("SELECT name, revision FROM menu_items WHERE id = ?")
-            .bind(&menu_item_id)
-            .fetch_one(&pool)
-            .await
-            .expect("menu item should query");
+    let item: (String, i64) = sqlx::query_as("SELECT name, revision FROM menu_items WHERE id = ?")
+        .bind(&menu_item_id)
+        .fetch_one(&pool)
+        .await
+        .expect("menu item should query");
     assert_eq!(item, ("Original dish".to_string(), 1));
 }

@@ -267,6 +267,77 @@ test('remote menu edits and locking refresh another browser', async ({
   }
 });
 
+test('reconnecting after a missed event reconciles the current menu', async ({
+  page,
+  request,
+}) => {
+  const admin = await loginAdmin(request);
+  const gathering = await createGathering(request, admin.token);
+  const user = await registerUser(
+    request,
+    `Reconnect Chef ${Date.now()}`,
+    gathering.id,
+  );
+  const participantId = user.participant?.id;
+  expect(participantId).toBeTruthy();
+  const menuItem = await createMenuItem(
+    request,
+    user.token,
+    gathering.id,
+    participantId!,
+  );
+
+  let connectionCount = 0;
+  let closeCurrentSocket: (() => Promise<void>) | null = null;
+  await page.routeWebSocket(
+    (url) => new URL(url).pathname === '/api/ws',
+    (websocket) => {
+      websocket.connectToServer();
+      connectionCount += 1;
+      const closeSocket = () => websocket.close();
+      closeCurrentSocket = closeSocket;
+      websocket.onClose(() => {
+        if (closeCurrentSocket === closeSocket) {
+          closeCurrentSocket = null;
+        }
+      });
+    },
+  );
+
+  await setAuth(page, user);
+  await page.goto(`/menu/${gathering.invite_code}`);
+  await expect(page.getByRole('heading', { name: menuItem.name })).toBeVisible();
+  await expect.poll(() => Boolean(closeCurrentSocket)).toBe(true);
+
+  const connectionsBeforeDisconnect = connectionCount;
+  const disconnect = closeCurrentSocket;
+  expect(disconnect).toBeTruthy();
+  await disconnect!();
+
+  const updatedName = `Recovered noodles ${Date.now()}`;
+  const updateResponse = await request.patch(`/api/menu-items/${menuItem.id}`, {
+    headers: { Authorization: `Bearer ${user.token}` },
+    data: {
+      updated_by: participantId,
+      name: updatedName,
+      category: 'Main',
+      quantity: 1,
+      unit: 'plates',
+      owner_name: 'E2E Chef',
+      status: 'planned',
+      expected_revision: menuItem.revision,
+    },
+  });
+  expect(updateResponse.ok()).toBeTruthy();
+  await expect(page.getByRole('heading', { name: menuItem.name })).toBeVisible();
+  await expect(page.getByRole('heading', { name: updatedName })).not.toBeVisible();
+
+  await expect
+    .poll(() => connectionCount, { timeout: 7_500 })
+    .toBeGreaterThan(connectionsBeforeDisconnect);
+  await expect(page.getByRole('heading', { name: updatedName })).toBeVisible();
+});
+
 test('authorized participant renders a protected photo while an unrelated account is denied', async ({
   page,
   request,

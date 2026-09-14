@@ -5,6 +5,8 @@ use argon2::{
 use chrono::{Duration, Utc};
 use sha2::{Digest, Sha256};
 use sqlx::{Sqlite, Transaction};
+use std::sync::{Arc, LazyLock};
+use tokio::sync::Semaphore;
 use uuid::Uuid;
 
 use crate::{
@@ -21,6 +23,10 @@ const SYSTEM_ADMIN_ID: &str = "00000000-0000-0000-0000-000000000001";
 const SYSTEM_ADMIN_USERNAME: &str = "suite-admin";
 const SESSION_TTL_HOURS: i64 = 48;
 const HASH_SCHEME_SHA256: &str = "sha256";
+const MAX_CONCURRENT_PASSWORD_OPERATIONS: usize = 4;
+
+static PASSWORD_CRYPTO_SLOTS: LazyLock<Arc<Semaphore>> =
+    LazyLock::new(|| Arc::new(Semaphore::new(MAX_CONCURRENT_PASSWORD_OPERATIONS)));
 
 pub async fn login(pool: &DbPool, payload: LoginRequest) -> AppResult<AuthResponse> {
     let username = payload.username.trim();
@@ -46,13 +52,13 @@ pub async fn login(pool: &DbPool, payload: LoginRequest) -> AppResult<AuthRespon
     };
     let user_id = parse_uuid(&user_id)?;
 
-    if !verify_password(&payload.password, &password_hash) {
+    if !verify_password(&payload.password, &password_hash).await? {
         return Err(AppError::Forbidden);
     }
 
     if !password_hash.starts_with("$argon2") {
         sqlx::query("UPDATE users SET password_hash = ?, updated_at = ? WHERE id = ?")
-            .bind(hash_password(&payload.password))
+            .bind(hash_password(&payload.password).await?)
             .bind(Utc::now())
             .bind(user_id.to_string())
             .execute(pool)
@@ -92,7 +98,7 @@ pub async fn reconcile_system_admin_credential(
     let (user_id, credential_rotated) = match existing {
         Some((user_id, stored_hash)) => {
             let user_id = parse_uuid(&user_id)?;
-            let credential_matches = verify_password(admin_password, &stored_hash);
+            let credential_matches = verify_password(admin_password, &stored_hash).await?;
             let should_rehash = !stored_hash.starts_with("$argon2");
 
             if !credential_matches || should_rehash {
@@ -104,7 +110,7 @@ pub async fn reconcile_system_admin_credential(
                     "#,
                 )
                 .bind(SYSTEM_ADMIN_USERNAME)
-                .bind(hash_password(admin_password))
+                .bind(hash_password(admin_password).await?)
                 .bind(now)
                 .bind(user_id.to_string())
                 .execute(&mut *transaction)
@@ -125,7 +131,7 @@ pub async fn reconcile_system_admin_credential(
             .bind(default_user_id.to_string())
             .bind(SYSTEM_ADMIN_USERNAME)
             .bind(SYSTEM_ADMIN_USERNAME)
-            .bind(hash_password(admin_password))
+            .bind(hash_password(admin_password).await?)
             .bind(now)
             .bind(now)
             .execute(&mut *transaction)
@@ -161,6 +167,7 @@ pub async fn register(pool: &DbPool, payload: RegisterRequest) -> AppResult<Auth
     } else {
         None
     };
+    let password_hash = hash_password(&generated_password).await?;
     loop {
         let username = unique_username(pool, display_name).await?;
         let user_id = Uuid::new_v4();
@@ -179,7 +186,7 @@ pub async fn register(pool: &DbPool, payload: RegisterRequest) -> AppResult<Auth
         .bind(user_id.to_string())
         .bind(&username)
         .bind(display_name)
-        .bind(hash_password(&generated_password))
+        .bind(&password_hash)
         .bind(now)
         .bind(now)
         .execute(&mut *transaction)
@@ -294,13 +301,6 @@ pub async fn update_account(
         .filter(|value| !value.is_empty())
         .unwrap_or(user.display_name.as_str());
     validate_display_name(display_name)?;
-    let password_hash = payload
-        .password
-        .as_deref()
-        .map(str::trim)
-        .filter(|value| !value.is_empty())
-        .map(hash_password);
-    let password_changed = password_hash.is_some();
     if let Some(password) = payload.password.as_deref()
         && password.trim().len() < 8
     {
@@ -308,6 +308,11 @@ pub async fn update_account(
             "password must be at least 8 characters".to_string(),
         ));
     }
+    let password_hash = match payload.password.as_deref().map(str::trim) {
+        Some(password) if !password.is_empty() => Some(hash_password(password).await?),
+        _ => None,
+    };
+    let password_changed = password_hash.is_some();
     let now = Utc::now();
     let mut transaction = pool.begin().await?;
 
@@ -392,13 +397,6 @@ pub async fn update_member(
         .filter(|value| !value.is_empty())
         .unwrap_or(target.display_name.as_str());
     validate_display_name(display_name)?;
-    let password_hash = payload
-        .password
-        .as_deref()
-        .map(str::trim)
-        .filter(|value| !value.is_empty())
-        .map(hash_password);
-    let password_changed = password_hash.is_some();
     if let Some(password) = payload.password.as_deref()
         && password.trim().len() < 8
     {
@@ -406,6 +404,11 @@ pub async fn update_member(
             "password must be at least 8 characters".to_string(),
         ));
     }
+    let password_hash = match payload.password.as_deref().map(str::trim) {
+        Some(password) if !password.is_empty() => Some(hash_password(password).await?),
+        _ => None,
+    };
+    let password_changed = password_hash.is_some();
     let now = Utc::now();
     let mut transaction = pool.begin().await?;
 
@@ -766,7 +769,42 @@ fn random_password() -> String {
     Uuid::new_v4().simple().to_string()[..12].to_string()
 }
 
-fn hash_password(password: &str) -> String {
+async fn hash_password(password: &str) -> AppResult<String> {
+    let password = password.to_string();
+    run_password_operation(move || hash_password_sync(&password)).await
+}
+
+async fn verify_password(password: &str, stored_hash: &str) -> AppResult<bool> {
+    let password = password.to_string();
+    let stored_hash = stored_hash.to_string();
+    run_password_operation(move || verify_password_sync(&password, &stored_hash)).await
+}
+
+async fn run_password_operation<T, F>(operation: F) -> AppResult<T>
+where
+    T: Send + 'static,
+    F: FnOnce() -> T + Send + 'static,
+{
+    let permit = PASSWORD_CRYPTO_SLOTS
+        .clone()
+        .acquire_owned()
+        .await
+        .map_err(|_| password_worker_error())?;
+    tokio::task::spawn_blocking(move || {
+        let _permit = permit;
+        operation()
+    })
+    .await
+    .map_err(|_| password_worker_error())
+}
+
+fn password_worker_error() -> AppError {
+    AppError::Database(sqlx::Error::Protocol(
+        "password crypto worker terminated".to_string(),
+    ))
+}
+
+fn hash_password_sync(password: &str) -> String {
     let salt = SaltString::generate(&mut OsRng);
     Argon2::default()
         .hash_password(password.as_bytes(), &salt)
@@ -774,7 +812,7 @@ fn hash_password(password: &str) -> String {
         .to_string()
 }
 
-fn verify_password(password: &str, stored_hash: &str) -> bool {
+fn verify_password_sync(password: &str, stored_hash: &str) -> bool {
     if stored_hash.starts_with("$argon2") {
         return PasswordHash::new(stored_hash).ok().is_some_and(|parsed| {
             Argon2::default()

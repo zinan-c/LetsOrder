@@ -56,11 +56,31 @@ pub(super) async fn get_photo_by_id(pool: &DbPool, photo_id: Uuid) -> AppResult<
         SELECT id, gathering_id, uploaded_by, file_url, thumbnail_url, caption,
                taken_at, created_at, updated_at
         FROM photos
-        WHERE id = ?
+        WHERE id = ? AND deleted_at IS NULL
         "#,
     )
     .bind(photo_id.to_string())
     .fetch_optional(pool)
+    .await?
+    .ok_or(AppError::NotFound)?;
+
+    row.try_into()
+}
+
+pub(super) async fn get_photo_by_id_tx(
+    transaction: &mut Transaction<'_, Sqlite>,
+    photo_id: Uuid,
+) -> AppResult<Photo> {
+    let row = sqlx::query_as::<_, PhotoRow>(
+        r#"
+        SELECT id, gathering_id, uploaded_by, file_url, thumbnail_url, caption,
+               taken_at, created_at, updated_at
+        FROM photos
+        WHERE id = ? AND deleted_at IS NULL
+        "#,
+    )
+    .bind(photo_id.to_string())
+    .fetch_optional(&mut **transaction)
     .await?
     .ok_or(AppError::NotFound)?;
 
@@ -161,37 +181,6 @@ pub(super) fn ensure_user_is_admin(user: &User) -> AppResult<()> {
     } else {
         Err(AppError::Forbidden)
     }
-}
-
-pub(super) async fn insert_activity_log(
-    pool: &DbPool,
-    gathering_id: Uuid,
-    actor_id: Option<Uuid>,
-    action: &str,
-    target_type: &str,
-    target_id: Option<Uuid>,
-    detail: Option<String>,
-) -> AppResult<()> {
-    sqlx::query(
-        r#"
-        INSERT INTO activity_logs (
-            id, gathering_id, actor_id, action, target_type, target_id, detail, created_at
-        )
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-        "#,
-    )
-    .bind(Uuid::new_v4().to_string())
-    .bind(gathering_id.to_string())
-    .bind(actor_id.map(|id| id.to_string()))
-    .bind(action)
-    .bind(target_type)
-    .bind(target_id.map(|id| id.to_string()))
-    .bind(detail)
-    .bind(Utc::now())
-    .execute(pool)
-    .await?;
-
-    Ok(())
 }
 
 pub(super) async fn insert_activity_log_tx(

@@ -66,7 +66,7 @@ pub async fn serve_photo_resource(
 
     let file_url = format!("/resources/uploads/{filename}");
     let row: Option<(String,)> =
-        sqlx::query_as("SELECT gathering_id FROM photos WHERE file_url = ?")
+        sqlx::query_as("SELECT gathering_id FROM photos WHERE file_url = ? AND deleted_at IS NULL")
             .bind(&file_url)
             .fetch_optional(&state.pool)
             .await?;

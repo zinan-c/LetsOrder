@@ -80,6 +80,11 @@ fn spawn_expired_gathering_lock_job(
             {
                 tracing::warn!(error = %error, "failed to clean up websocket tickets");
             }
+            if let Err(error) =
+                services::gathering_service::cleanup_deleted_photo_files(&pool, 20).await
+            {
+                tracing::warn!(error = %error, "failed to clean up deleted photo files");
+            }
         }
     });
 }

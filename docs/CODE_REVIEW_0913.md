@@ -186,6 +186,15 @@ The repository cannot pass its own aggregate validation script at the reviewed r
 - Decide whether an oversized multipart request should return 400 or 413, then make the route behavior, test, and API contract agree.
 - Run the same check script as a required CI job.
 
+#### Remediation update — 2026-09-14
+
+Status: Resolved.
+
+- Applied Rust formatting and removed the obsolete non-transactional activity helper. The production/test item ordering now satisfies strict Clippy.
+- Added an explicit `PayloadTooLarge` application error and preserved Axum multipart 413 responses. Uploads larger than the eight MiB file limit now consistently return HTTP 413, and the boundary integration test covers below-limit, exact-limit, and over-limit requests.
+- Added `.github/workflows/check.yml`. Pushes and pull requests now install the required toolchains and run the repository's existing `scripts/check.sh` quality gate.
+- Local verification passed for Rust formatting, `cargo check`, strict workspace Clippy, all backend tests, frontend linting, the production build, and the complete Playwright suite.
+
 ---
 
 ### P2.2 — An archived active gathering is still presented as editable by the frontend
@@ -253,6 +262,19 @@ Wrap each state mutation and its required activity record in one database transa
 
 Add fault-injection tests that force activity insertion to fail and confirm that the business mutation rolls back.
 
+#### Remediation update — 2026-09-14
+
+Status: Resolved for mutation/audit atomicity; principal attribution remains a schema follow-up.
+
+- Explicit locking, deadline locking, ratings, and photo uploads now perform their state predicate, business write, and required activity insertion in one transaction.
+- Gathering archival and deadline updates, including reopening, now commit the gathering mutation and all required activity records atomically.
+- Photo-caption updates now commit the caption and activity record atomically.
+- Photo deletion now writes a database tombstone and its activity record in one transaction. The physical file is removed after commit; failures remain queued for the periodic cleanup job, preventing a filesystem error from producing a missing audit record or a visible half-deleted photo.
+- Realtime refreshes remain in the route layer and are published only after the service transaction has successfully returned.
+- Fault-injection tests confirm rollback when activity insertion fails for archival, deadline updates, caption changes, and photo deletion. Existing concurrency tests cover locking, ratings, and upload/reopen races.
+
+`activity_logs.actor_id` still references `participants`, so system-administrator actions that have no participant identity continue to be represented without an actor. Correctly unifying user and participant principals requires a separate schema migration and was not folded into this atomicity remediation.
+
 ---
 
 ### P2.5 — The administrator photo-upload UI conflicts with backend authorization
@@ -292,6 +314,13 @@ Realtime events are nondurable. If a socket drops while ordinary network connect
 On every successful WebSocket connection, invalidate the relevant active queries or perform an explicit REST synchronization before treating the client as current. Keep event-specific invalidation for low-latency updates.
 
 Add a browser test that makes a change while the socket is disconnected, reconnects, and verifies that the missed state is recovered without a manual reload.
+
+#### Remediation update — 2026-09-14
+
+Status: Resolved.
+
+- Every successful WebSocket connection now invalidates the gathering lists, gathering details, menu items, ratings, participants, activity logs, and photos. This runs on the initial connection and every reconnection, while event-specific invalidation remains in place for low-latency updates.
+- Added a Playwright scenario that deliberately closes the socket, changes a menu item through the API while the browser is disconnected, waits for reconnection, and confirms that the missed state appears without a manual reload.
 
 ---
 
@@ -375,6 +404,16 @@ Concurrent image uploads and password operations can occupy asynchronous executo
 - Perform decoding and password hashing in a bounded blocking pool.
 - Apply rate limits to registration and other expensive unauthenticated authentication paths.
 - Add concurrency and resource-bound tests for large images and repeated account operations.
+
+#### Remediation update — 2026-09-14
+
+Status: Resolved for the identified request-worker and resource-exhaustion paths.
+
+- Image validation now inspects dimensions before full decoding and rejects zero-sized images, dimensions above 12,000 pixels, or images above a 24-megapixel decoded-pixel budget.
+- Full image validation runs through `spawn_blocking` behind a two-permit semaphore. The owned permit remains attached to the blocking task even if the requesting future is cancelled.
+- Argon2 hashing and verification run through `spawn_blocking` behind a four-permit semaphore across login, registration, administrator credential reconciliation, and password-update paths.
+- Registration has a dedicated in-memory limiter with a 20-attempt per-client window and a 120-attempt global window per minute. The global budget limits bypass attempts that rotate forwarded client identifiers.
+- Unit and API coverage now exercise image-dimension boundaries, the registration client/global budgets, repeated endpoint attempts, and the encoded eight MiB upload boundary. The complete backend and browser suites pass with these controls enabled.
 
 ---
 

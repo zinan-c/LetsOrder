@@ -208,14 +208,13 @@ mod tests {
         .await
         .expect("gathering should insert");
 
-        let selected: (i64,) = sqlx::query_as(
-            "SELECT COUNT(*) FROM gatherings WHERE id = ? AND expires_at <= ?",
-        )
-        .bind(gathering_id.to_string())
-        .bind(candidate_time)
-        .fetch_one(&pool)
-        .await
-        .expect("candidate should query");
+        let selected: (i64,) =
+            sqlx::query_as("SELECT COUNT(*) FROM gatherings WHERE id = ? AND expires_at <= ?")
+                .bind(gathering_id.to_string())
+                .bind(candidate_time)
+                .fetch_one(&pool)
+                .await
+                .expect("candidate should query");
         assert_eq!(selected.0, 1);
 
         sqlx::query("UPDATE gatherings SET expires_at = ?, updated_at = ? WHERE id = ?")

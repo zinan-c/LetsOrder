@@ -20,6 +20,21 @@ export default function useRealtimeRefresh(
     let reconnectTimer: number | undefined;
     let reconnectAttempt = 0;
 
+    function reconcileQueries() {
+      for (const queryKey of [
+        queryKeys.gatherings,
+        queryKeys.activeGatherings,
+        queryKeys.gathering,
+        ['menu-items'],
+        ['menu-ratings'],
+        ['participants'],
+        ['activity-logs'],
+        ['photos'],
+      ]) {
+        void queryClient.invalidateQueries({ queryKey });
+      }
+    }
+
     function scheduleReconnect() {
       if (cancelled || reconnectTimer !== undefined) {
         return;
@@ -51,6 +66,7 @@ export default function useRealtimeRefresh(
         socket = new WebSocket(wsUrl);
         socket.onopen = () => {
           reconnectAttempt = 0;
+          reconcileQueries();
         };
         socket.onmessage = handleMessage;
         socket.onerror = () => {

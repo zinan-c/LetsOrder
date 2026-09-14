@@ -51,8 +51,14 @@ async fn login(
 
 async fn register(
     State(state): State<AppState>,
+    headers: HeaderMap,
     Json(payload): Json<RegisterRequest>,
 ) -> AppResult<Json<serde_json::Value>> {
+    let key = registration_rate_limit_key(&headers);
+    if !state.register_limiter.try_acquire(&key) {
+        return Err(AppError::RateLimited);
+    }
+
     let response = auth_service::register(&state.pool, payload).await?;
     Ok(Json(serde_json::json!(response)))
 }
@@ -115,4 +121,18 @@ fn bearer_token(headers: &HeaderMap) -> AppResult<&str> {
         .map(str::trim)
         .filter(|value| !value.is_empty())
         .ok_or(AppError::Forbidden)
+}
+
+fn registration_rate_limit_key(headers: &HeaderMap) -> String {
+    const UNKNOWN_CLIENT: &str = "unknown-client";
+
+    headers
+        .get("x-forwarded-for")
+        .or_else(|| headers.get("x-real-ip"))
+        .and_then(|value| value.to_str().ok())
+        .and_then(|value| value.split(',').next())
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+        .map(str::to_ascii_lowercase)
+        .unwrap_or_else(|| UNKNOWN_CLIENT.to_string())
 }
