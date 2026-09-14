@@ -488,6 +488,15 @@ Treat the unique constraint as the authority: attempt the insert, detect an invi
 
 Add a concurrency test that forces identical candidate codes.
 
+#### Remediation update — 2026-09-15
+
+Status: Resolved.
+
+- Removed the availability query and made the `gatherings.invite_code` unique constraint authoritative.
+- Gathering creation now attempts at most five deterministic candidates. Only a unique violation for the invite-code column triggers an explicit rollback and retry; unrelated database failures propagate immediately, and exhaustion returns HTTP 409 semantics through `AppError::Conflict`.
+- Each attempt keeps the gathering, host participant, and creation activity in one transaction, so a failed candidate cannot leave partial creation state.
+- Added deterministic coverage for a pre-existing candidate conflict and concurrent same-title creation. Concurrent requests complete with distinct base and suffixed invite codes.
+
 ---
 
 ### P2.13 — Dialog and keyboard accessibility is incomplete

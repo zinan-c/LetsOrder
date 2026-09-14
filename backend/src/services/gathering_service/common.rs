@@ -245,30 +245,27 @@ pub(super) fn resource_dir() -> String {
     })
 }
 
-pub(super) async fn unique_invite_code(pool: &DbPool, title: &str) -> AppResult<String> {
+pub(super) const MAX_INVITE_CODE_ATTEMPTS: usize = 5;
+
+pub(super) fn invite_code_candidates(title: &str) -> impl Iterator<Item = String> {
     let base = slugify_title(title);
-    let mut candidate = base.clone();
-    let mut suffix = 2;
 
-    loop {
-        let exists: (i64,) = sqlx::query_as(
-            r#"
-            SELECT COUNT(*)
-            FROM gatherings
-            WHERE invite_code = ?
-            "#,
-        )
-        .bind(&candidate)
-        .fetch_one(pool)
-        .await?;
-
-        if exists.0 == 0 {
-            return Ok(candidate);
+    (0..MAX_INVITE_CODE_ATTEMPTS).map(move |attempt| {
+        if attempt == 0 {
+            base.clone()
+        } else {
+            format!("{base}-{}", attempt + 1)
         }
+    })
+}
 
-        candidate = format!("{base}-{suffix}");
-        suffix += 1;
-    }
+pub(super) fn is_invite_code_conflict(error: &sqlx::Error) -> bool {
+    let Some(database_error) = error.as_database_error() else {
+        return false;
+    };
+
+    database_error.is_unique_violation()
+        && database_error.message().contains("gatherings.invite_code")
 }
 
 fn slugify_title(title: &str) -> String {

@@ -14,7 +14,7 @@ use crate::{
 
 use super::common::{
     ensure_user_can_manage, get_gathering_by_id, get_gathering_by_id_tx, get_participant_by_id,
-    insert_activity_log_tx, unique_invite_code,
+    insert_activity_log_tx, invite_code_candidates, is_invite_code_conflict,
 };
 
 pub async fn create_gathering(
@@ -38,68 +38,83 @@ pub async fn create_gathering(
     let now = Utc::now();
     let gathering_id = Uuid::new_v4();
     let host_id = Uuid::new_v4();
-    let invite_code = unique_invite_code(pool, &payload.title).await?;
     let access_token = Uuid::new_v4().to_string();
-    let mut transaction = pool.begin().await?;
 
-    sqlx::query(
-        r#"
-        INSERT INTO gatherings (
-            id, title, description, invite_code, status, is_locked, starts_at, expires_at, created_at, updated_at
+    for invite_code in invite_code_candidates(&payload.title) {
+        let mut transaction = pool.begin().await?;
+
+        let gathering_insert = sqlx::query(
+            r#"
+            INSERT INTO gatherings (
+                id, title, description, invite_code, status, is_locked, starts_at, expires_at, created_at, updated_at
+            )
+            VALUES (?, ?, ?, ?, 'active', 0, ?, ?, ?, ?)
+            "#,
         )
-        VALUES (?, ?, ?, ?, 'active', 0, ?, ?, ?, ?)
-        "#,
-    )
-    .bind(gathering_id.to_string())
-    .bind(payload.title.trim())
-    .bind(payload.description.as_deref().map(str::trim))
-    .bind(&invite_code)
-    .bind(payload.starts_at)
-    .bind(payload.expires_at)
-    .bind(now)
-    .bind(now)
-    .execute(&mut *transaction)
-    .await?;
+        .bind(gathering_id.to_string())
+        .bind(payload.title.trim())
+        .bind(payload.description.as_deref().map(str::trim))
+        .bind(&invite_code)
+        .bind(payload.starts_at)
+        .bind(payload.expires_at)
+        .bind(now)
+        .bind(now)
+        .execute(&mut *transaction)
+        .await;
 
-    sqlx::query(
-        r#"
-        INSERT INTO participants (
-            id, gathering_id, display_name, role, access_token_hash, joined_at, created_at, updated_at
+        match gathering_insert {
+            Ok(_) => {}
+            Err(error) if is_invite_code_conflict(&error) => {
+                transaction.rollback().await?;
+                continue;
+            }
+            Err(error) => return Err(error.into()),
+        }
+
+        sqlx::query(
+            r#"
+            INSERT INTO participants (
+                id, gathering_id, display_name, role, access_token_hash, joined_at, created_at, updated_at
+            )
+            VALUES (?, ?, ?, 'host', ?, ?, ?, ?)
+            "#,
         )
-        VALUES (?, ?, ?, 'host', ?, ?, ?, ?)
-        "#,
-    )
-    .bind(host_id.to_string())
-    .bind(gathering_id.to_string())
-    .bind(payload.host_name.trim())
-    .bind(hash_host_claim_token(&access_token))
-    .bind(now)
-    .bind(now)
-    .bind(now)
-    .execute(&mut *transaction)
-    .await?;
+        .bind(host_id.to_string())
+        .bind(gathering_id.to_string())
+        .bind(payload.host_name.trim())
+        .bind(hash_host_claim_token(&access_token))
+        .bind(now)
+        .bind(now)
+        .bind(now)
+        .execute(&mut *transaction)
+        .await?;
 
-    insert_activity_log_tx(
-        &mut transaction,
-        gathering_id,
-        Some(host_id),
-        "gathering_created",
-        "gathering",
-        Some(gathering_id),
-        None,
-    )
-    .await?;
+        insert_activity_log_tx(
+            &mut transaction,
+            gathering_id,
+            Some(host_id),
+            "gathering_created",
+            "gathering",
+            Some(gathering_id),
+            None,
+        )
+        .await?;
 
-    transaction.commit().await?;
+        transaction.commit().await?;
 
-    let gathering = get_gathering_by_id(pool, gathering_id).await?;
-    let host = get_participant_by_id(pool, host_id).await?;
+        let gathering = get_gathering_by_id(pool, gathering_id).await?;
+        let host = get_participant_by_id(pool, host_id).await?;
 
-    Ok(CreateGatheringResponse {
-        gathering,
-        host,
-        access_token,
-    })
+        return Ok(CreateGatheringResponse {
+            gathering,
+            host,
+            access_token,
+        });
+    }
+
+    Err(AppError::Conflict(serde_json::json!({
+        "error": "could not allocate a unique invite code"
+    })))
 }
 
 pub async fn claim_host(
@@ -532,9 +547,12 @@ mod tests {
     use chrono::{Duration, Utc};
     use uuid::Uuid;
 
-    use crate::{db, models::User};
+    use crate::{
+        db,
+        models::{CreateGatheringRequest, User},
+    };
 
-    use super::{archive_gathering, update_gathering_deadline};
+    use super::{archive_gathering, create_gathering, update_gathering_deadline};
     use crate::models::UpdateGatheringRequest;
 
     fn admin_user() -> User {
@@ -577,6 +595,88 @@ mod tests {
         .execute(pool)
         .await
         .expect("gathering should insert");
+    }
+
+    async fn insert_invite_code(pool: &db::DbPool, invite_code: &str) {
+        let now = Utc::now();
+        sqlx::query(
+            r#"
+            INSERT INTO gatherings (
+                id, title, invite_code, status, is_locked, expires_at, created_at, updated_at
+            )
+            VALUES (?, 'Invite code conflict test', ?, 'active', 0, ?, ?, ?)
+            "#,
+        )
+        .bind(Uuid::new_v4().to_string())
+        .bind(invite_code)
+        .bind(now + Duration::hours(1))
+        .bind(now)
+        .bind(now)
+        .execute(pool)
+        .await
+        .expect("invite code should be reserved");
+    }
+
+    fn create_request(title: &str, host_name: &str) -> CreateGatheringRequest {
+        CreateGatheringRequest {
+            title: title.to_string(),
+            description: Some("Invite code retry test".to_string()),
+            host_name: host_name.to_string(),
+            starts_at: None,
+            expires_at: Utc::now() + Duration::hours(1),
+        }
+    }
+
+    #[tokio::test]
+    async fn create_retries_after_invite_code_unique_conflict() {
+        let database_path = format!("/tmp/letsorder-gathering-invite-code-{}.db", Uuid::new_v4());
+        let pool = db::connect(&format!("sqlite://{database_path}?mode=rwc"))
+            .await
+            .expect("test database should connect");
+        insert_invite_code(&pool, "same-title").await;
+
+        let result = create_gathering(&pool, create_request("Same Title", "Retry Host")).await;
+        let created = result.expect("a unique suffix should be allocated");
+
+        assert_eq!(created.gathering.invite_code, "same-title-2");
+        let gathering_count: (i64,) = sqlx::query_as("SELECT COUNT(*) FROM gatherings")
+            .fetch_one(&pool)
+            .await
+            .expect("gatherings should query");
+        assert_eq!(gathering_count.0, 2);
+    }
+
+    #[tokio::test]
+    async fn concurrent_creates_use_distinct_invite_codes() {
+        let database_path = format!(
+            "/tmp/letsorder-gathering-concurrent-invite-{}.db",
+            Uuid::new_v4()
+        );
+        let pool = db::connect(&format!("sqlite://{database_path}?mode=rwc"))
+            .await
+            .expect("test database should connect");
+
+        let first = create_gathering(&pool, create_request("Concurrent Title", "First Host"));
+        let second = create_gathering(&pool, create_request("Concurrent Title", "Second Host"));
+        let (first, second) = tokio::join!(first, second);
+        let first = first.expect("first concurrent gathering should succeed");
+        let second = second.expect("second concurrent gathering should succeed");
+
+        assert_ne!(first.gathering.invite_code, second.gathering.invite_code);
+        assert!(
+            [
+                first.gathering.invite_code.as_str(),
+                second.gathering.invite_code.as_str()
+            ]
+            .contains(&"concurrent-title")
+        );
+        assert!(
+            [
+                first.gathering.invite_code.as_str(),
+                second.gathering.invite_code.as_str()
+            ]
+            .contains(&"concurrent-title-2")
+        );
     }
 
     #[tokio::test]
