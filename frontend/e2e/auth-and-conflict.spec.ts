@@ -484,6 +484,55 @@ test('claimed host can update the deadline, lock, and archive from On Track', as
   await expect(page).toHaveURL('/menus');
 });
 
+test('an archived active gathering is read-only on direct menu and review links', async ({
+  page,
+  request,
+}) => {
+  const admin = await loginAdmin(request);
+  const gathering = await createGathering(request, admin.token);
+  const participant = await registerUser(
+    request,
+    `Archived Direct Link ${Date.now()}`,
+    gathering.id,
+  );
+  const participantId = participant.participant?.id;
+  expect(participantId).toBeTruthy();
+  const menuItem = await createMenuItem(
+    request,
+    participant.token,
+    gathering.id,
+    participantId!,
+  );
+
+  const archiveResponse = await request.delete(
+    `/api/gatherings/${gathering.id}`,
+    { headers: { Authorization: `Bearer ${admin.token}` } },
+  );
+  expect(archiveResponse.ok()).toBeTruthy();
+  const archivedBody = await archiveResponse.json();
+  expect(archivedBody.gathering).toMatchObject({
+    status: 'archived',
+    is_locked: false,
+  });
+
+  await setAuth(page, participant);
+  await page.goto(`/menu/${gathering.invite_code}?from=review`);
+  await expect(page.getByRole('heading', { name: menuItem.name })).toBeVisible();
+  await expect(
+    page.getByRole('button', { name: 'Gathering archived' }),
+  ).toBeDisabled();
+  await expect(page.getByRole('button', { name: 'Add dish' })).not.toBeVisible();
+
+  await page.goto(`/review/${gathering.invite_code}`);
+  await expect(
+    page.getByRole('heading', { name: `${gathering.title} review` }),
+  ).toBeVisible();
+  await expect(page.getByText('Archived', { exact: true })).toBeVisible();
+  await expect(page.getByRole('heading', { name: menuItem.name })).toBeVisible();
+  await expect(page.getByText('Review is not ready yet')).not.toBeVisible();
+  await expect(page.getByRole('button', { name: 'Upload photos' })).not.toBeVisible();
+});
+
 test('admin sees gathering management controls on On Track', async ({
   page,
   request,

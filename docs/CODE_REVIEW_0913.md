@@ -215,6 +215,15 @@ Define a single frontend phase model using both status and is_locked, ideally ba
 
 Add direct-link tests for archived-active gatherings on both the gathering and review pages.
 
+#### Remediation update — 2026-09-14
+
+Status: Resolved.
+
+- Added a shared frontend lifecycle model that derives `draft`, `active`, `locked`, or `archived` from both `status` and `is_locked`, with archival taking precedence over stale lock flags.
+- Menu, review, and host-management pages now use the shared phase rules for editability, review routing, control availability, contribution controls, and status labels.
+- Archived gatherings remain available as read-only historical reviews even if they were archived directly from the active phase. Photo listing permits archived history, while new photo uploads still require the canonical locked phase.
+- Added a Playwright direct-link test that archives an active gathering and verifies that its menu is non-editable, its review remains visible, and review contribution controls are unavailable.
+
 ---
 
 ### P2.3 — Dependent query failures are rendered as empty business data

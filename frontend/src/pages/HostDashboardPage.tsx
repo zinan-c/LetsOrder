@@ -15,6 +15,10 @@ import StatusPill from '../components/StatusPill';
 import type { ActivityLog, Participant } from '../types/gathering';
 import { copyText } from '../utils/clipboard';
 import { formatDateTime, toDateTimeLocalValue } from '../utils/dateTime';
+import {
+  getGatheringPhase,
+  isGatheringEditable,
+} from '../utils/gatheringPhase';
 import { getCurrentUser, USER_CHANGED_EVENT } from '../utils/user';
 
 type ActivityDetail = {
@@ -216,6 +220,7 @@ export default function HostDashboardPage() {
     retry: false,
   });
   const gathering = gatheringQuery.data?.gathering;
+  const gatheringPhase = gathering ? getGatheringPhase(gathering) : null;
 
   const participantsQuery = useQuery({
     queryKey: queryKeys.participants(gathering?.id),
@@ -385,7 +390,7 @@ export default function HostDashboardPage() {
                 <input
                   type="datetime-local"
                   value={deadline}
-                  disabled={!gathering}
+                  disabled={!gathering || gatheringPhase === 'archived'}
                   onChange={(event) => setDeadline(event.target.value)}
                 />
               </label>
@@ -394,6 +399,7 @@ export default function HostDashboardPage() {
                   disabled={
                     !gathering ||
                     !deadline ||
+                    gatheringPhase === 'archived' ||
                     updateDeadlineMutation.isPending
                   }
                   type="button"
@@ -411,12 +417,16 @@ export default function HostDashboardPage() {
                 <button
                   className="danger-button"
                   disabled={
-                    !gathering || gathering.is_locked || lockMutation.isPending
+                    !gathering ||
+                    !isGatheringEditable(gathering) ||
+                    lockMutation.isPending
                   }
                   type="button"
                   onClick={() => lockMutation.mutate()}
                 >
-                  {gathering?.is_locked
+                  {gatheringPhase === 'archived'
+                    ? 'Gathering archived'
+                    : !isGatheringEditable(gathering)
                     ? 'Already locked'
                     : lockMutation.isPending
                       ? 'Locking...'
@@ -462,8 +472,12 @@ export default function HostDashboardPage() {
             <p className="card-kicker">Participants</p>
             <h2>{participants.length} joined</h2>
           </div>
-          <StatusPill tone={gathering?.is_locked ? 'neutral' : 'warm'}>
-            {gathering?.is_locked ? 'Locked' : 'Active'}
+          <StatusPill tone={gatheringPhase === 'active' ? 'warm' : 'neutral'}>
+            {gatheringPhase === 'archived'
+              ? 'Archived'
+              : gatheringPhase === 'locked'
+                ? 'Locked'
+                : 'Active'}
           </StatusPill>
         </div>
         <ParticipantList participants={recentParticipants} />

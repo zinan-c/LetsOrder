@@ -14,6 +14,10 @@ import DishCard from '../components/DishCard';
 import PageCard from '../components/PageCard';
 import ProtectedImage from '../components/ProtectedImage';
 import StatusPill from '../components/StatusPill';
+import {
+  getGatheringPhase,
+  isGatheringReviewable,
+} from '../utils/gatheringPhase';
 import { getCurrentUser } from '../utils/user';
 
 export default function ReviewPage() {
@@ -31,10 +35,14 @@ export default function ReviewPage() {
     retry: false,
   });
   const gathering = gatheringQuery.data?.gathering;
+  const gatheringPhase = gathering ? getGatheringPhase(gathering) : null;
+  const isReviewable = Boolean(
+    gathering && isGatheringReviewable(gathering),
+  );
   const menuItemsQuery = useQuery({
     queryKey: queryKeys.menuItems(gathering?.id),
     queryFn: () => listMenuItems(gathering?.id ?? ''),
-    enabled: Boolean(gathering?.id && gathering?.is_locked),
+    enabled: Boolean(gathering?.id && isReviewable),
     retry: false,
   });
   const finalMenuItems =
@@ -43,7 +51,7 @@ export default function ReviewPage() {
   const ratingsQuery = useQuery({
     queryKey: queryKeys.menuRatings(gathering?.id),
     queryFn: () => listMenuRatings(gathering?.id ?? ''),
-    enabled: Boolean(gathering?.id && gathering?.is_locked),
+    enabled: Boolean(gathering?.id && gatheringPhase === 'locked'),
     retry: false,
   });
   const ratingsByMenuItem = new Map(
@@ -55,7 +63,7 @@ export default function ReviewPage() {
   const photosQuery = useQuery({
     queryKey: queryKeys.photos(gathering?.id),
     queryFn: () => listPhotos(gathering?.id ?? ''),
-    enabled: Boolean(gathering?.id && gathering?.is_locked),
+    enabled: Boolean(gathering?.id && isReviewable),
     retry: false,
   });
   const photoUploadMutation = useMutation({
@@ -153,7 +161,7 @@ export default function ReviewPage() {
     }
   }
 
-  if (!gathering.is_locked) {
+  if (!isReviewable) {
     return (
       <PageCard
         eyebrow="Gathering archive"
@@ -183,7 +191,9 @@ export default function ReviewPage() {
         description="After the menu locks, this page keeps the final menu and photo memories together."
       >
         <div className="action-row">
-          <StatusPill tone="neutral">Read-only menu</StatusPill>
+          <StatusPill tone="neutral">
+            {gatheringPhase === 'archived' ? 'Archived' : 'Read-only menu'}
+          </StatusPill>
           <Link
             className="button-link secondary"
             to={`/menu/${inviteCode}?from=review`}
@@ -221,7 +231,11 @@ export default function ReviewPage() {
                         : 'Be the first to rate'}
                     </span>
                   </div>
-                  {isAdmin ? (
+                  {gatheringPhase === 'archived' ? (
+                    <span className="rating-readonly-note">
+                      Archived ratings are read-only.
+                    </span>
+                  ) : isAdmin ? (
                     <span className="rating-readonly-note">Participants can rate dishes.</span>
                   ) : (
                     <div className="star-rating" aria-label={`Rate ${item.name}`}>
@@ -267,26 +281,30 @@ export default function ReviewPage() {
             <p className="card-kicker">Photo wall</p>
             <h2>Little memories, neatly kept</h2>
           </div>
-          <div className="photo-upload-controls">
-            <label>
-              Photo title
+          {gatheringPhase === 'locked' ? (
+            <>
+              <div className="photo-upload-controls">
+                <label>
+                  Photo title
+                  <input
+                    value={photoTitle}
+                    placeholder="Grandma's soup moment"
+                    onChange={(event) => setPhotoTitle(event.target.value)}
+                  />
+                </label>
+                <button type="button" onClick={() => fileInputRef.current?.click()}>
+                  {photoUploadMutation.isPending ? 'Uploading...' : 'Upload photos'}
+                </button>
+              </div>
               <input
-                value={photoTitle}
-                placeholder="Grandma's soup moment"
-                onChange={(event) => setPhotoTitle(event.target.value)}
+                ref={fileInputRef}
+                accept="image/*"
+                hidden
+                type="file"
+                onChange={handlePhotoSelected}
               />
-            </label>
-            <button type="button" onClick={() => fileInputRef.current?.click()}>
-              {photoUploadMutation.isPending ? 'Uploading...' : 'Upload photos'}
-            </button>
-          </div>
-          <input
-            ref={fileInputRef}
-            accept="image/*"
-            hidden
-            type="file"
-            onChange={handlePhotoSelected}
-          />
+            </>
+          ) : null}
         </div>
         {photoUploadMutation.isError ? (
           <p className="error">Could not upload this photo.</p>

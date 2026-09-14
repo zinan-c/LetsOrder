@@ -36,6 +36,11 @@ import {
   setCookieUser,
   USER_CHANGED_EVENT,
 } from '../utils/user';
+import {
+  getGatheringPhase,
+  isGatheringEditable,
+  isGatheringReviewable,
+} from '../utils/gatheringPhase';
 
 function participantStorageKey(inviteCode?: string) {
   return `letsorder:${inviteCode ?? 'unknown'}:participant_id`;
@@ -135,6 +140,9 @@ export default function GatheringPage() {
     retry: false,
   });
   const currentGathering = gatheringQuery.data?.gathering ?? null;
+  const currentPhase = currentGathering
+    ? getGatheringPhase(currentGathering)
+    : null;
   const participantsQuery = useQuery({
     queryKey: queryKeys.participants(gatheringId ?? undefined),
     queryFn: () => listParticipants(gatheringId ?? ''),
@@ -293,10 +301,15 @@ export default function GatheringPage() {
   }, [currentUser, inviteCode, queryClient]);
 
   useEffect(() => {
-    if (currentGathering?.is_locked && inviteCode && !isReviewReturn) {
+    if (
+      currentGathering &&
+      isGatheringReviewable(currentGathering) &&
+      inviteCode &&
+      !isReviewReturn
+    ) {
       navigate(`/review/${inviteCode}`, { replace: true });
     }
-  }, [currentGathering?.is_locked, inviteCode, isReviewReturn, navigate]);
+  }, [currentGathering, inviteCode, isReviewReturn, navigate]);
 
   useEffect(() => {
     const chefName = editorDraft.ownerName.trim();
@@ -578,11 +591,14 @@ export default function GatheringPage() {
   const currentExpiresAt = currentGathering?.expires_at ?? new Date().toISOString();
   const currentInviteCode =
     currentGathering?.invite_code ?? inviteCode ?? 'unknown';
-  const isCurrentMenuLocked = currentGathering?.is_locked ?? false;
+  const isCurrentMenuEditable = currentGathering
+    ? isGatheringEditable(currentGathering)
+    : false;
+  const isCurrentMenuLocked = Boolean(currentGathering) && !isCurrentMenuEditable;
   const isAdmin = getCurrentUser()?.role === 'admin';
   const needsDisplayName = Boolean(currentGathering && !participantId && !isAdmin);
-  const canEditMenu = Boolean(participantId) && !isCurrentMenuLocked;
-  const adminAddDishHint = isAdmin && !participantId && !isCurrentMenuLocked;
+  const canEditMenu = Boolean(participantId) && isCurrentMenuEditable;
+  const adminAddDishHint = isAdmin && !participantId && isCurrentMenuEditable;
   const serverStateError =
     loadError ??
     (gatheringQuery.isError && !gatheringQuery.data
@@ -614,7 +630,11 @@ export default function GatheringPage() {
                 type="button"
                 onClick={openAddDish}
               >
-                {isCurrentMenuLocked ? 'Menu locked' : 'Add dish'}
+                {currentPhase === 'archived'
+                  ? 'Gathering archived'
+                  : isCurrentMenuLocked
+                    ? 'Menu locked'
+                    : 'Add dish'}
               </button>
               {adminAddDishHint ? (
                 <p className="action-hint">

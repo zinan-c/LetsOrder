@@ -51,7 +51,7 @@ struct NewPhotoMetadata {
 
 pub async fn list_photos(pool: &DbPool, gathering_id: Uuid) -> AppResult<Vec<Photo>> {
     let gathering = get_gathering_by_id(pool, gathering_id).await?;
-    if gathering.status != "locked" || !gathering.is_locked {
+    if gathering.status != "locked" && gathering.status != "archived" {
         return Err(AppError::Forbidden);
     }
 
@@ -78,7 +78,7 @@ pub async fn upload_photo(
     mut multipart: Multipart,
 ) -> AppResult<Photo> {
     let gathering = get_gathering_by_id(pool, gathering_id).await?;
-    if !gathering.is_locked {
+    if gathering.status != "locked" || !gathering.is_locked {
         return Err(AppError::Forbidden);
     }
     ensure_participant_in_gathering(pool, gathering_id, uploaded_by).await?;
