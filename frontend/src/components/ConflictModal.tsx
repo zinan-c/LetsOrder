@@ -1,5 +1,6 @@
 import type { UpdateMenuItemPayload } from '../api/menuItems';
 import type { MenuItem } from '../types/menu';
+import AccessibleDialog from './AccessibleDialog';
 
 interface ConflictModalProps {
   conflict: {
@@ -20,13 +21,8 @@ export default function ConflictModal({
   onUseMine,
 }: ConflictModalProps) {
   return (
-    <div className="modal-overlay" role="presentation">
-      <section
-        aria-modal="true"
-        aria-labelledby="conflict-title"
-        className="confirm-modal conflict-modal"
-        role="dialog"
-      >
+    <AccessibleDialog labelledBy="conflict-title" onClose={onCancel}>
+      <section className="confirm-modal conflict-modal">
         <div>
           <p className="card-kicker">Conflict detected</p>
           <h2 id="conflict-title">This dish changed while you were editing</h2>
@@ -70,6 +66,6 @@ export default function ConflictModal({
           </button>
         </div>
       </section>
-    </div>
+    </AccessibleDialog>
   );
 }

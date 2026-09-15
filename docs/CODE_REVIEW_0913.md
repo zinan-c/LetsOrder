@@ -551,6 +551,15 @@ Adopt a shared accessible dialog primitive that handles focus, Escape, labelling
 
 Add keyboard-only and automated accessibility coverage for all dialogs and gathering-card actions.
 
+#### Remediation update — 2026-09-15
+
+Status: Resolved.
+
+- Added a shared portal-based dialog primitive with accessible labelling, initial focus, Tab and Shift+Tab containment, topmost-dialog Escape handling, focus restoration, and `inert`/`aria-hidden` background isolation. Nested dialogs restore focus to the underlying dialog when the original control is no longer focusable.
+- Migrated authentication, participant join, dish editor, edit-conflict, host-management, archive-confirmation, menu-deletion, and photo-deletion dialogs to the shared behavior. Mandatory authentication and participant-join dialogs remain intentionally non-dismissible.
+- Replaced the menu card's link-like interactive container with a semantic link and a separate administrator Delete button, preventing nested keyboard actions from triggering navigation. This card was in `frontend/src/pages/MenusPage.tsx`; the original evidence location above incorrectly named `HostDashboardPage.tsx`.
+- Added Playwright keyboard coverage for dialog naming, initial focus, forward and reverse focus wrapping, Escape behavior, background isolation, focus restoration, nested-dialog fallback, and independent card navigation/deletion controls.
+
 ---
 
 ## P3 Findings

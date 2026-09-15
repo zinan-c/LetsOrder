@@ -61,6 +61,12 @@
     grid-template-columns: 1fr;
   }
 
+  .menu-list-row-link,
+  .menu-list-row-admin .menu-list-row-link {
+    grid-column: 1;
+    grid-template-columns: 1fr;
+  }
+
   .join-gathering-card {
     grid-template-columns: 1fr;
   }
@@ -254,4 +260,3 @@
     gap: 0.75rem;
   }
 }
-

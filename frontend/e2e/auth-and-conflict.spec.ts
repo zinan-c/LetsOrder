@@ -473,13 +473,17 @@ test('claimed host can update the deadline, lock, and archive from On Track', as
   await page.getByRole('button', { name: 'Lock menu now' }).click();
   expect((await lockResponse).ok()).toBeTruthy();
 
-  page.once('dialog', (dialog) => void dialog.accept());
+  await page.getByRole('button', { name: 'Archive gathering' }).click();
+  const archiveDialog = page.getByRole('dialog', {
+    name: `Archive "${created.gathering.title}"?`,
+  });
+  await expect(archiveDialog).toBeVisible();
   const archiveResponse = page.waitForResponse(
     (response) =>
       response.url().endsWith(`/api/gatherings/${created.gathering.id}`) &&
       response.request().method() === 'DELETE',
   );
-  await page.getByRole('button', { name: 'Archive gathering' }).click();
+  await archiveDialog.getByRole('button', { name: 'Yes, archive' }).click();
   expect((await archiveResponse).ok()).toBeTruthy();
   await expect(page).toHaveURL('/menus');
 });

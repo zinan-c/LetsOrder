@@ -1,6 +1,7 @@
 import type { FormEvent } from 'react';
 import type { UseMutationResult } from '@tanstack/react-query';
 import type { AuthResponse } from '../types/auth';
+import AccessibleDialog from './AccessibleDialog';
 
 interface AuthModalProps {
   authMode: 'login' | 'register';
@@ -36,14 +37,21 @@ export default function AuthModal({
   onUsernameChange,
 }: AuthModalProps) {
   return (
-    <div className="modal-overlay" role="presentation">
+    <AccessibleDialog
+      key={generatedPassword ? 'generated-password' : authMode}
+      closeOnBackdrop={false}
+      closeOnEscape={false}
+      labelledBy={
+        generatedPassword
+          ? 'generated-password-title'
+          : authMode === 'login'
+            ? 'login-title'
+            : 'register-title'
+      }
+      onClose={() => undefined}
+    >
       {generatedPassword ? (
-        <section
-          aria-modal="true"
-          aria-labelledby="generated-password-title"
-          className="confirm-modal join-menu-modal"
-          role="dialog"
-        >
+        <section className="confirm-modal join-menu-modal">
           <div>
             <p className="card-kicker">Account ready</p>
             <h2 id="generated-password-title">Save your login</h2>
@@ -59,10 +67,7 @@ export default function AuthModal({
         </section>
       ) : authMode === 'login' ? (
         <form
-          aria-modal="true"
-          aria-labelledby="login-title"
           className="confirm-modal join-menu-modal"
-          role="dialog"
           onSubmit={onLogin}
         >
           <div>
@@ -106,10 +111,7 @@ export default function AuthModal({
         </form>
       ) : (
         <form
-          aria-modal="true"
-          aria-labelledby="register-title"
           className="confirm-modal join-menu-modal"
-          role="dialog"
           onSubmit={onRegister}
         >
           <div>
@@ -142,6 +144,6 @@ export default function AuthModal({
           </button>
         </form>
       )}
-    </div>
+    </AccessibleDialog>
   );
 }

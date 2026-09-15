@@ -1,11 +1,12 @@
 import { useEffect, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { useNavigate } from 'react-router-dom';
+import { Link } from 'react-router-dom';
 import {
   deleteGathering,
   listGatherings,
 } from '../api/gatherings';
 import { queryKeys } from '../api/queryKeys';
+import AccessibleDialog from '../components/AccessibleDialog';
 import PageCard from '../components/PageCard';
 import StatusPill from '../components/StatusPill';
 import type { GatheringListItem } from '../types/gathering';
@@ -13,7 +14,6 @@ import { getCurrentUser, USER_CHANGED_EVENT } from '../utils/user';
 
 export default function MenusPage() {
   const queryClient = useQueryClient();
-  const navigate = useNavigate();
   const [currentUser, setCurrentUser] = useState(() => getCurrentUser());
   const isAdmin = currentUser?.role === 'admin';
   const [menuToDelete, setMenuToDelete] = useState<GatheringListItem | null>(
@@ -56,36 +56,31 @@ export default function MenusPage() {
       <div className="menu-list">
         {menus.map((menu) => (
           <article
-            className="menu-list-row"
+            className={`menu-list-row${isAdmin ? ' menu-list-row-admin' : ''}`}
             key={menu.id}
-            role="link"
-            tabIndex={0}
-            onClick={() => navigate(`/menu/${menu.invite_code}`)}
-            onKeyDown={(event) => {
-              if (event.key === 'Enter' || event.key === ' ') {
-                event.preventDefault();
-                navigate(`/menu/${menu.invite_code}`);
-              }
-            }}
           >
-            <div>
-              <h2>{menu.title}</h2>
-              <p>{menu.description}</p>
-            </div>
-            <div className="menu-list-meta">
-              <StatusPill>{menu.status}</StatusPill>
-              <strong>{menu.item_count} items</strong>
-              <span>{menu.prepared_count} prepared</span>
-              <span>{menu.participant_count} people</span>
-            </div>
+            <Link
+              className="menu-list-row-link"
+              to={`/menu/${menu.invite_code}`}
+            >
+              <div>
+                <h2>{menu.title}</h2>
+                <p>{menu.description}</p>
+              </div>
+              <div className="menu-list-meta">
+                <StatusPill>{menu.status}</StatusPill>
+                <strong>{menu.item_count} items</strong>
+                <span>{menu.prepared_count} prepared</span>
+                <span>{menu.participant_count} people</span>
+              </div>
+            </Link>
             {isAdmin ? (
               <div className="menu-list-actions">
                 <button
                   className="danger-button"
                   disabled={deleteMutation.isPending}
                   type="button"
-                  onClick={(event) => {
-                    event.stopPropagation();
+                  onClick={() => {
                     setMenuToDelete(menu);
                   }}
                 >
@@ -109,18 +104,11 @@ export default function MenusPage() {
       ) : null}
 
       {menuToDelete ? (
-        <div
-          className="modal-overlay"
-          role="presentation"
-          onClick={() => setMenuToDelete(null)}
+        <AccessibleDialog
+          labelledBy="delete-menu-title"
+          onClose={() => setMenuToDelete(null)}
         >
-          <section
-            aria-modal="true"
-            aria-labelledby="delete-menu-title"
-            className="confirm-modal"
-            role="dialog"
-            onClick={(event) => event.stopPropagation()}
-          >
+          <section className="confirm-modal">
             <h2 id="delete-menu-title">Delete Menu "{menuToDelete.title}"?</h2>
             <p>
               This removes the menu from the active list. The data is archived
@@ -145,7 +133,7 @@ export default function MenusPage() {
               </button>
             </div>
           </section>
-        </div>
+        </AccessibleDialog>
       ) : null}
     </PageCard>
   );

@@ -10,6 +10,7 @@ import {
 } from '../api/gatherings';
 import { listMenuItems, listMenuRatings, rateMenuItem } from '../api/menuItems';
 import { queryKeys } from '../api/queryKeys';
+import AccessibleDialog from '../components/AccessibleDialog';
 import DishCard from '../components/DishCard';
 import PageCard from '../components/PageCard';
 import ProtectedImage from '../components/ProtectedImage';
@@ -27,6 +28,7 @@ export default function ReviewPage() {
   const [photoTitle, setPhotoTitle] = useState('');
   const [editingPhotoId, setEditingPhotoId] = useState<string | null>(null);
   const [editingPhotoTitle, setEditingPhotoTitle] = useState('');
+  const [photoToDelete, setPhotoToDelete] = useState<string | null>(null);
   const isAdmin = getCurrentUser()?.role === 'admin';
   const gatheringQuery = useQuery({
     queryKey: queryKeys.gatheringByInviteCode(inviteCode),
@@ -96,6 +98,7 @@ export default function ReviewPage() {
   const photoDeleteMutation = useMutation({
     mutationFn: deletePhoto,
     onSuccess: async () => {
+      setPhotoToDelete(null);
       await queryClient.invalidateQueries({
         queryKey: queryKeys.photos(gathering?.id),
       });
@@ -156,9 +159,7 @@ export default function ReviewPage() {
   }
 
   function confirmDeletePhoto(photoId: string) {
-    if (window.confirm('Delete this photo?')) {
-      photoDeleteMutation.mutate(photoId);
-    }
+    setPhotoToDelete(photoId);
   }
 
   if (!isReviewable) {
@@ -427,6 +428,44 @@ export default function ReviewPage() {
           </div>
         ) : null}
       </section>
+
+      {photoToDelete ? (
+        <AccessibleDialog
+          closeOnBackdrop={!photoDeleteMutation.isPending}
+          closeOnEscape={!photoDeleteMutation.isPending}
+          labelledBy="delete-photo-title"
+          onClose={() => setPhotoToDelete(null)}
+        >
+          <section className="confirm-modal">
+            <h2 id="delete-photo-title">Delete this photo?</h2>
+            <p>
+              This removes the photo from the gathering memory wall. The action
+              cannot be undone.
+            </p>
+            {photoDeleteMutation.isError ? (
+              <p className="error">Could not delete this photo. Please try again.</p>
+            ) : null}
+            <div className="action-row modal-actions">
+              <button
+                className="danger-button"
+                disabled={photoDeleteMutation.isPending}
+                type="button"
+                onClick={() => photoDeleteMutation.mutate(photoToDelete)}
+              >
+                {photoDeleteMutation.isPending ? 'Deleting...' : 'Yes, delete'}
+              </button>
+              <button
+                className="ghost-button"
+                disabled={photoDeleteMutation.isPending}
+                type="button"
+                onClick={() => setPhotoToDelete(null)}
+              >
+                Cancel
+              </button>
+            </div>
+          </section>
+        </AccessibleDialog>
+      ) : null}
     </div>
   );
 }

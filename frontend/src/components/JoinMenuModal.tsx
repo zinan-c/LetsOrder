@@ -1,4 +1,5 @@
 import type { FormEvent } from 'react';
+import AccessibleDialog from './AccessibleDialog';
 
 interface JoinMenuModalProps {
   displayName: string;
@@ -16,12 +17,14 @@ export default function JoinMenuModal({
   onSubmit,
 }: JoinMenuModalProps) {
   return (
-    <div className="modal-overlay" role="presentation">
+    <AccessibleDialog
+      closeOnBackdrop={false}
+      closeOnEscape={false}
+      labelledBy="join-menu-title"
+      onClose={() => undefined}
+    >
       <form
-        aria-modal="true"
-        aria-labelledby="join-menu-title"
         className="confirm-modal join-menu-modal"
-        role="dialog"
         onSubmit={onSubmit}
       >
         <div>
@@ -49,6 +52,6 @@ export default function JoinMenuModal({
           {isJoining ? 'Joining...' : 'Join menu'}
         </button>
       </form>
-    </div>
+    </AccessibleDialog>
   );
 }

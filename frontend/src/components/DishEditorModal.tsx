@@ -1,5 +1,6 @@
-import type { FormEvent } from 'react';
+import { useRef, type FormEvent } from 'react';
 import type { DishRecommendation, MenuItem } from '../types/menu';
+import AccessibleDialog from './AccessibleDialog';
 
 const categoryOptions = [
   'Main',
@@ -61,15 +62,16 @@ export default function DishEditorModal({
 }: DishEditorModalProps) {
   const isEditing = Boolean(editingItem);
   const editorTitle = isEditing ? 'Update this dish' : 'Add a new dish';
+  const firstFieldRef = useRef<HTMLInputElement | null>(null);
 
   return (
-    <div className="modal-overlay" role="presentation" onClick={onClose}>
+    <AccessibleDialog
+      initialFocusRef={firstFieldRef}
+      labelledBy="dish-editor-title"
+      onClose={onClose}
+    >
       <form
-        aria-modal="true"
         className="dish-editor-modal dish-editor-with-recommendations"
-        role="dialog"
-        aria-labelledby="dish-editor-title"
-        onClick={(event) => event.stopPropagation()}
         onSubmit={onSubmit}
       >
         <div className="panel-header">
@@ -77,7 +79,12 @@ export default function DishEditorModal({
             <p className="card-kicker">Dish editor</p>
             <h2 id="dish-editor-title">{editorTitle}</h2>
           </div>
-          <button className="icon-button" type="button" onClick={onClose}>
+          <button
+            aria-label="Close dish editor"
+            className="icon-button"
+            type="button"
+            onClick={onClose}
+          >
             ×
           </button>
         </div>
@@ -88,6 +95,7 @@ export default function DishEditorModal({
             autoFocus
             name="name"
             placeholder="Crispy tofu"
+            ref={firstFieldRef}
             value={draft.name}
             onChange={(event) => onDraftChange({ name: event.target.value })}
           />
@@ -231,6 +239,6 @@ export default function DishEditorModal({
           )}
         </aside>
       </form>
-    </div>
+    </AccessibleDialog>
   );
 }

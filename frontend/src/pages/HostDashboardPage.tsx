@@ -1,4 +1,4 @@
-import { useEffect, useState, type ReactNode } from 'react';
+import { useEffect, useId, useState, type ReactNode } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import {
@@ -10,6 +10,7 @@ import {
   updateGatheringDeadline,
 } from '../api/gatherings';
 import { queryKeys } from '../api/queryKeys';
+import AccessibleDialog from '../components/AccessibleDialog';
 import PageCard from '../components/PageCard';
 import StatusPill from '../components/StatusPill';
 import type { ActivityLog, Participant } from '../types/gathering';
@@ -193,6 +194,7 @@ export default function HostDashboardPage() {
   const queryClient = useQueryClient();
   const [showAllParticipants, setShowAllParticipants] = useState(false);
   const [showAllActivity, setShowAllActivity] = useState(false);
+  const [showArchiveConfirmation, setShowArchiveConfirmation] = useState(false);
   const [deadline, setDeadline] = useState('');
   const [authVersion, setAuthVersion] = useState(0);
   const [buttonFeedback, setButtonFeedback] = useState<
@@ -340,13 +342,8 @@ export default function HostDashboardPage() {
   }
 
   function handleArchive() {
-    if (
-      gathering &&
-      window.confirm(
-        `Archive "${gathering.title}"? This removes it from active menus.`,
-      )
-    ) {
-      archiveMutation.mutate();
+    if (gathering) {
+      setShowArchiveConfirmation(true);
     }
   }
 
@@ -551,6 +548,39 @@ export default function HostDashboardPage() {
           <ActivityList logs={activityLogs} />
         </Modal>
       ) : null}
+
+      {showArchiveConfirmation && gathering ? (
+        <Modal
+          title={`Archive "${gathering.title}"?`}
+          onClose={() => setShowArchiveConfirmation(false)}
+        >
+          <p>
+            This removes the gathering from active menus. The data is archived
+            instead of permanently destroyed.
+          </p>
+          <div className="action-row modal-actions">
+            <button
+              className="danger-button"
+              disabled={archiveMutation.isPending}
+              type="button"
+              onClick={() => {
+                setShowArchiveConfirmation(false);
+                archiveMutation.mutate();
+              }}
+            >
+              {archiveMutation.isPending ? 'Archiving...' : 'Yes, archive'}
+            </button>
+            <button
+              className="ghost-button"
+              disabled={archiveMutation.isPending}
+              type="button"
+              onClick={() => setShowArchiveConfirmation(false)}
+            >
+              Cancel
+            </button>
+          </div>
+        </Modal>
+      ) : null}
     </div>
   );
 }
@@ -605,22 +635,24 @@ function Modal({
   children: ReactNode;
   onClose: () => void;
 }) {
+  const titleId = `host-modal-title-${useId().replaceAll(':', '')}`;
+
   return (
-    <div className="modal-overlay" role="presentation" onClick={onClose}>
-      <section
-        aria-modal="true"
-        className="confirm-modal large-modal"
-        role="dialog"
-        onClick={(event) => event.stopPropagation()}
-      >
+    <AccessibleDialog labelledBy={titleId} onClose={onClose}>
+      <section className="confirm-modal large-modal">
         <div className="panel-header">
-          <h2>{title}</h2>
-          <button className="icon-button" type="button" onClick={onClose}>
+          <h2 id={titleId}>{title}</h2>
+          <button
+            aria-label="Close dialog"
+            className="icon-button"
+            type="button"
+            onClick={onClose}
+          >
             ×
           </button>
         </div>
         {children}
       </section>
-    </div>
+    </AccessibleDialog>
   );
 }
