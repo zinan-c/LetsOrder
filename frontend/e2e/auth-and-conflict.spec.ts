@@ -533,6 +533,30 @@ test('an archived active gathering is read-only on direct menu and review links'
   await expect(page.getByRole('button', { name: 'Upload photos' })).not.toBeVisible();
 });
 
+test('administrator review hides the participant-only photo upload control', async ({
+  page,
+  request,
+}) => {
+  const admin = await loginAdmin(request);
+  const gathering = await createGathering(request, admin.token);
+  const lockResponse = await request.post(
+    `/api/gatherings/${gathering.id}/lock`,
+    { headers: { Authorization: `Bearer ${admin.token}` } },
+  );
+  expect(lockResponse.ok()).toBeTruthy();
+
+  await setAuth(page, admin);
+  await page.goto(`/review/${gathering.invite_code}`);
+
+  await expect(
+    page.getByRole('heading', { name: `${gathering.title} review` }),
+  ).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Upload photos' })).not.toBeVisible();
+  await expect(
+    page.getByText('Photo uploads are available to participants.'),
+  ).toBeVisible();
+});
+
 test('admin sees gathering management controls on On Track', async ({
   page,
   request,

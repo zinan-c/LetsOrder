@@ -669,6 +669,24 @@ async fn photo_admin_controls_and_token_lifecycle_flow() {
     assert_eq!(lock_status, StatusCode::OK);
 
     let boundary = "letsorder-test-boundary";
+    let admin_upload_response = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method(Method::POST)
+                .uri(format!("/api/gatherings/{gathering_id}/photos"))
+                .header(header::AUTHORIZATION, format!("Bearer {admin_token}"))
+                .header(
+                    header::CONTENT_TYPE,
+                    format!("multipart/form-data; boundary={boundary}"),
+                )
+                .body(Body::empty())
+                .expect("admin upload request should build"),
+        )
+        .await
+        .expect("admin upload request should complete");
+    assert_eq!(admin_upload_response.status(), StatusCode::FORBIDDEN);
+
     let invalid_multipart_body = format!(
         "--{boundary}\r\n\
 Content-Disposition: form-data; name=\"file\"; filename=\"fake.png\"\r\n\
@@ -967,6 +985,14 @@ async fn request_triggered_expiry_logs_and_broadcasts_the_lock_once() {
         event.gathering_id.map(|id| id.to_string()).as_deref(),
         Some(gathering_id)
     );
+
+    let active_list_event =
+        tokio::time::timeout(std::time::Duration::from_secs(1), realtime_rx.recv())
+            .await
+            .expect("active list refresh should broadcast")
+            .expect("realtime channel should remain open");
+    assert_eq!(active_list_event.event, "active_gatherings_changed");
+    assert!(active_list_event.gathering_id.is_none());
 
     let (second_status, _) = request_empty(
         &app,

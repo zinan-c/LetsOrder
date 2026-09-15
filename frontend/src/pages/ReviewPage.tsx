@@ -312,7 +312,7 @@ export default function ReviewPage() {
             <p className="card-kicker">Photo wall</p>
             <h2>Little memories, neatly kept</h2>
           </div>
-          {gatheringPhase === 'locked' ? (
+          {gatheringPhase === 'locked' && !isAdmin ? (
             <>
               <div className="photo-upload-controls">
                 <label>
@@ -335,6 +335,12 @@ export default function ReviewPage() {
                 onChange={handlePhotoSelected}
               />
             </>
+          ) : null}
+          {gatheringPhase === 'locked' && isAdmin ? (
+            <p className="rating-readonly-note">
+              Photo uploads are available to participants. Administrators can
+              manage existing photos below.
+            </p>
           ) : null}
         </div>
         {photoUploadMutation.isError ? (

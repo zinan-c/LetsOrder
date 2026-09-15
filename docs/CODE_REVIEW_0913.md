@@ -315,6 +315,15 @@ Choose and document one product rule:
 
 Cover the chosen behavior in an administrator review-page browser test and a backend authorization test.
 
+#### Remediation update — 2026-09-15
+
+Status: Resolved.
+
+- The product rule is now explicit: photo uploads are participant-only, while administrators retain caption-edit and delete controls for existing photos.
+- Locked review pages hide the upload input and button for administrators and show a short explanation of the participant-only policy. Participant upload controls are unchanged.
+- Added backend regression coverage confirming that an administrator upload request is rejected with HTTP 403 before multipart processing.
+- Added Playwright coverage confirming that an authenticated administrator can open a locked review but cannot see the photo-upload control.
+
 ---
 
 ### P2.6 — Realtime reconnection does not reconcile state missed during disconnection
