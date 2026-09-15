@@ -419,6 +419,14 @@ Either preserve passwords exactly or reject leading and trailing whitespace with
 
 Add round-trip tests for spaces and other valid boundary characters.
 
+#### Remediation update — 2026-09-15
+
+Status: Resolved.
+
+- Passwords are now preserved exactly. Account and administrator-managed member updates no longer trim secret input before length validation or Argon2 hashing.
+- An empty password field continues to mean “leave the password unchanged”; any non-empty value of sufficient length, including intentional leading or trailing spaces, is stored byte-for-byte. Display names remain trimmed as non-secret presentation data.
+- Added service-level round-trip tests for both update paths. Each test confirms that login succeeds with the exact whitespace-bearing password and fails when the boundary spaces are removed.
+
 ---
 
 ### P2.10 — CPU- and memory-intensive work runs directly on asynchronous request workers

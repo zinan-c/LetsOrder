@@ -302,13 +302,13 @@ pub async fn update_account(
         .unwrap_or(user.display_name.as_str());
     validate_display_name(display_name)?;
     if let Some(password) = payload.password.as_deref()
-        && password.trim().len() < 8
+        && password.len() < 8
     {
         return Err(AppError::Validation(
             "password must be at least 8 characters".to_string(),
         ));
     }
-    let password_hash = match payload.password.as_deref().map(str::trim) {
+    let password_hash = match payload.password.as_deref() {
         Some(password) if !password.is_empty() => Some(hash_password(password).await?),
         _ => None,
     };
@@ -398,13 +398,13 @@ pub async fn update_member(
         .unwrap_or(target.display_name.as_str());
     validate_display_name(display_name)?;
     if let Some(password) = payload.password.as_deref()
-        && password.trim().len() < 8
+        && password.len() < 8
     {
         return Err(AppError::Validation(
             "password must be at least 8 characters".to_string(),
         ));
     }
-    let password_hash = match payload.password.as_deref().map(str::trim) {
+    let password_hash = match payload.password.as_deref() {
         Some(password) if !password.is_empty() => Some(hash_password(password).await?),
         _ => None,
     };
@@ -883,4 +883,142 @@ fn validate_display_name(display_name: &str) -> AppResult<()> {
 
 fn parse_uuid(value: &str) -> AppResult<Uuid> {
     Uuid::parse_str(value).map_err(|error| AppError::Validation(format!("invalid uuid: {error}")))
+}
+
+#[cfg(test)]
+mod tests {
+    use uuid::Uuid;
+
+    use crate::{
+        db,
+        models::{LoginRequest, RegisterRequest, UpdateAccountRequest, UpdateMemberRequest},
+    };
+
+    use super::{
+        SYSTEM_ADMIN_USERNAME, login, reconcile_system_admin_credential, register, update_account,
+        update_member,
+    };
+
+    async fn test_pool() -> db::DbPool {
+        let database_path = format!("/tmp/letsorder-auth-password-{}.db", Uuid::new_v4());
+        let pool = db::connect(&format!("sqlite://{database_path}?mode=rwc"))
+            .await
+            .expect("test database should connect");
+        reconcile_system_admin_credential(&pool, "Admin_1234")
+            .await
+            .expect("system administrator should reconcile");
+        pool
+    }
+
+    #[tokio::test]
+    async fn account_password_update_preserves_boundary_whitespace() {
+        let pool = test_pool().await;
+        let registered = register(
+            &pool,
+            RegisterRequest {
+                display_name: "Boundary Account".to_string(),
+                gathering_id: None,
+                invite_code: None,
+            },
+        )
+        .await
+        .expect("account should register");
+        let password = "  CurrentPassword_123  ";
+
+        let updated = update_account(
+            &pool,
+            &registered.token,
+            UpdateAccountRequest {
+                display_name: Some(" Updated Boundary Account ".to_string()),
+                password: Some(password.to_string()),
+            },
+        )
+        .await
+        .expect("account password should update");
+        assert_eq!(updated.display_name, "Updated Boundary Account");
+
+        let logged_in = login(
+            &pool,
+            LoginRequest {
+                username: updated.username.clone(),
+                password: password.to_string(),
+            },
+        )
+        .await
+        .expect("the exact password should log in");
+        assert_eq!(logged_in.user.id, updated.id);
+
+        assert!(
+            login(
+                &pool,
+                LoginRequest {
+                    username: updated.username,
+                    password: password.trim().to_string(),
+                },
+            )
+            .await
+            .is_err()
+        );
+    }
+
+    #[tokio::test]
+    async fn admin_member_password_update_preserves_boundary_whitespace() {
+        let pool = test_pool().await;
+        let admin = login(
+            &pool,
+            LoginRequest {
+                username: SYSTEM_ADMIN_USERNAME.to_string(),
+                password: "Admin_1234".to_string(),
+            },
+        )
+        .await
+        .expect("system administrator should log in");
+        let member = register(
+            &pool,
+            RegisterRequest {
+                display_name: "Managed Boundary Member".to_string(),
+                gathering_id: None,
+                invite_code: None,
+            },
+        )
+        .await
+        .expect("member should register");
+        let password = "  MemberPassword_456  ";
+
+        let updated = update_member(
+            &pool,
+            &admin.token,
+            member.user.id,
+            UpdateMemberRequest {
+                display_name: Some(" Updated Managed Member ".to_string()),
+                password: Some(password.to_string()),
+            },
+        )
+        .await
+        .expect("member password should update");
+        assert_eq!(updated.display_name, "Updated Managed Member");
+
+        let logged_in = login(
+            &pool,
+            LoginRequest {
+                username: updated.username.clone(),
+                password: password.to_string(),
+            },
+        )
+        .await
+        .expect("the exact member password should log in");
+        assert_eq!(logged_in.user.id, updated.id);
+
+        assert!(
+            login(
+                &pool,
+                LoginRequest {
+                    username: updated.username,
+                    password: password.trim().to_string(),
+                },
+            )
+            .await
+            .is_err()
+        );
+    }
 }
