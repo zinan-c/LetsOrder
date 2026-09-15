@@ -88,6 +88,13 @@ export default function useRealtimeRefresh(
           gathering_id?: string | null;
         };
 
+        if (message.event === 'active_gatherings_changed') {
+          void queryClient.invalidateQueries({
+            queryKey: queryKeys.activeGatherings,
+          });
+          return;
+        }
+
         if (message.event !== 'refresh') {
           return;
         }

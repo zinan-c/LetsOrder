@@ -373,6 +373,15 @@ Define a safe list-refresh mechanism. Options include:
 
 Test creation, locking, expiry, and archival while another user is viewing the join page.
 
+#### Remediation update — 2026-09-15
+
+Status: Resolved.
+
+- Added an authenticated `active_gatherings_changed` WebSocket event with no gathering identifier or restricted payload. Successful mutations that change active-list membership, ordering, or displayed counts publish it only after commit.
+- Explicit creation, locking, deadline updates, request-triggered expiry, archival, participant joins, and menu-item changes now invalidate the active list in connected clients. The background expiry job emits one global list event per non-empty batch.
+- The Join page also refetches on window focus and every 30 seconds while visible, providing bounded reconciliation for missed events and time-based expiry that has not yet been persisted by a request or background scan.
+- Added backend coverage proving that create, lock, request-triggered expiry, and archive emit metadata-free list events, plus Playwright coverage showing another user's open Join page add and remove cards for those transitions without manual reload.
+
 ---
 
 ### P2.8 — A transient startup failure from /me erases a valid local session

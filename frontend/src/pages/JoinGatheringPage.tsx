@@ -6,6 +6,8 @@ import PageCard from '../components/PageCard';
 import StatusPill from '../components/StatusPill';
 import type { GatheringListItem } from '../types/gathering';
 
+const ACTIVE_GATHERINGS_REFRESH_INTERVAL_MS = 30_000;
+
 function formatDeadline(value: string) {
   return new Intl.DateTimeFormat(undefined, {
     month: 'short',
@@ -23,12 +25,16 @@ export default function JoinGatheringPage() {
     queryKey: queryKeys.activeGatherings,
     queryFn: listActiveGatherings,
     retry: false,
+    refetchInterval: ACTIVE_GATHERINGS_REFRESH_INTERVAL_MS,
+    refetchIntervalInBackground: false,
+    refetchOnWindowFocus: true,
   });
   const joinMutation = useMutation({
     mutationFn: (gathering: GatheringListItem) => joinGathering(gathering.id, ''),
     onSuccess: async (_response, gathering) => {
       await Promise.all([
         queryClient.invalidateQueries({ queryKey: queryKeys.gatherings }),
+        queryClient.invalidateQueries({ queryKey: queryKeys.activeGatherings }),
         queryClient.invalidateQueries({
           queryKey: queryKeys.participants(gathering.id),
         }),

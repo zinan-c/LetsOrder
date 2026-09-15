@@ -127,6 +127,7 @@ async fn create_gathering(
     ensure_admin(&state, &headers).await?;
     let gathering = gathering_service::create_gathering(&state.pool, payload).await?;
     notify_refresh(&state, Some(gathering.gathering.id));
+    notify_active_gatherings_changed(&state);
     Ok(Json(serde_json::json!(gathering)))
 }
 
@@ -141,6 +142,7 @@ async fn get_gathering(
     let outcome = gathering_service::sync_expired_gathering(&state.pool, gathering).await?;
     if outcome.transitioned {
         notify_refresh(&state, Some(outcome.gathering.id));
+        notify_active_gatherings_changed(&state);
     }
     Ok(Json(serde_json::json!({ "gathering": outcome.gathering })))
 }
@@ -153,6 +155,7 @@ async fn delete_gathering(
     let user = require_user(&state, &headers).await?;
     let gathering = gathering_service::archive_gathering(&state.pool, gathering_id, &user).await?;
     notify_refresh(&state, Some(gathering.id));
+    notify_active_gatherings_changed(&state);
     Ok(Json(serde_json::json!({ "gathering": gathering })))
 }
 
@@ -167,6 +170,7 @@ async fn update_gathering(
         gathering_service::update_gathering_deadline(&state.pool, gathering_id, payload, &user)
             .await?;
     notify_refresh(&state, Some(gathering.id));
+    notify_active_gatherings_changed(&state);
     Ok(Json(serde_json::json!({ "gathering": gathering })))
 }
 
@@ -178,6 +182,7 @@ async fn lock_gathering(
     let user = require_user(&state, &headers).await?;
     let gathering = gathering_service::lock_gathering(&state.pool, gathering_id, &user).await?;
     notify_refresh(&state, Some(gathering.id));
+    notify_active_gatherings_changed(&state);
     Ok(Json(serde_json::json!({ "gathering": gathering })))
 }
 
@@ -214,6 +219,7 @@ async fn join_gathering(
     let participant =
         auth_service::ensure_participant_for_user(&state.pool, gathering_id, user.id).await?;
     notify_refresh(&state, Some(gathering_id));
+    notify_active_gatherings_changed(&state);
     Ok(Json(serde_json::json!({
         "participant": participant,
         "access_token": ""
@@ -233,6 +239,9 @@ async fn join_gathering_by_invite_code(
     if user.role == "admin" {
         let outcome = gathering_service::sync_expired_gathering(&state.pool, gathering).await?;
         notify_refresh(&state, Some(outcome.gathering.id));
+        if outcome.transitioned {
+            notify_active_gatherings_changed(&state);
+        }
         return Ok(Json(serde_json::json!({
             "gathering": outcome.gathering,
             "participant": null,
@@ -244,6 +253,7 @@ async fn join_gathering_by_invite_code(
         auth_service::ensure_participant_for_user(&state.pool, gathering.id, user.id).await?;
     let outcome = gathering_service::sync_expired_gathering(&state.pool, gathering).await?;
     notify_refresh(&state, Some(outcome.gathering.id));
+    notify_active_gatherings_changed(&state);
     Ok(Json(serde_json::json!({
         "gathering": outcome.gathering,
         "participant": participant,
@@ -334,6 +344,7 @@ async fn create_menu_item(
     payload.created_by = participant.id;
     let menu_item = gathering_service::create_menu_item(&state.pool, gathering_id, payload).await?;
     notify_refresh(&state, Some(menu_item.gathering_id));
+    notify_active_gatherings_changed(&state);
     Ok(Json(serde_json::json!({ "menu_item": menu_item })))
 }
 
@@ -360,6 +371,7 @@ async fn update_menu_item(
     payload.updated_by = participant.id;
     let menu_item = gathering_service::update_menu_item(&state.pool, menu_item_id, payload).await?;
     notify_refresh(&state, Some(menu_item.gathering_id));
+    notify_active_gatherings_changed(&state);
     Ok(Json(serde_json::json!({ "menu_item": menu_item })))
 }
 
@@ -454,5 +466,12 @@ fn notify_refresh(state: &AppState, gathering_id: Option<Uuid>) {
     let _ = state.realtime_tx.send(RealtimeEvent {
         event: "refresh".to_string(),
         gathering_id,
+    });
+}
+
+fn notify_active_gatherings_changed(state: &AppState) {
+    let _ = state.realtime_tx.send(RealtimeEvent {
+        event: "active_gatherings_changed".to_string(),
+        gathering_id: None,
     });
 }

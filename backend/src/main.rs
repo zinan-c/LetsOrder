@@ -65,6 +65,10 @@ fn spawn_expired_gathering_lock_job(
                             gathering_id: Some(gathering.id),
                         });
                     }
+                    let _ = realtime_tx.send(routes::RealtimeEvent {
+                        event: "active_gatherings_changed".to_string(),
+                        gathering_id: None,
+                    });
                     tracing::info!(
                         count = locked_gatherings.len(),
                         "auto locked expired gatherings"
