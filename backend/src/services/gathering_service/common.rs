@@ -1,7 +1,7 @@
 use std::path::Path;
 
 use chrono::Utc;
-use sqlx::{Sqlite, Transaction};
+use sqlx::{Postgres, Transaction};
 use uuid::Uuid;
 
 use crate::{
@@ -19,7 +19,7 @@ pub(super) async fn get_gathering_by_id(pool: &DbPool, gathering_id: Uuid) -> Ap
         SELECT id, title, description, invite_code, status, starts_at, expires_at,
                is_locked, locked_at, archived_at, created_at, updated_at
         FROM gatherings
-        WHERE id = ?
+        WHERE id = $1
         "#,
     )
     .bind(gathering_id.to_string())
@@ -31,7 +31,7 @@ pub(super) async fn get_gathering_by_id(pool: &DbPool, gathering_id: Uuid) -> Ap
 }
 
 pub(super) async fn get_gathering_by_id_tx(
-    transaction: &mut Transaction<'_, Sqlite>,
+    transaction: &mut Transaction<'_, Postgres>,
     gathering_id: Uuid,
 ) -> AppResult<Gathering> {
     let row = sqlx::query_as::<_, GatheringRow>(
@@ -39,7 +39,7 @@ pub(super) async fn get_gathering_by_id_tx(
         SELECT id, title, description, invite_code, status, starts_at, expires_at,
                is_locked, locked_at, archived_at, created_at, updated_at
         FROM gatherings
-        WHERE id = ?
+        WHERE id = $1
         "#,
     )
     .bind(gathering_id.to_string())
@@ -56,7 +56,7 @@ pub(super) async fn get_photo_by_id(pool: &DbPool, photo_id: Uuid) -> AppResult<
         SELECT id, gathering_id, uploaded_by, file_url, thumbnail_url, caption,
                taken_at, created_at, updated_at
         FROM photos
-        WHERE id = ? AND deleted_at IS NULL
+        WHERE id = $1 AND deleted_at IS NULL
         "#,
     )
     .bind(photo_id.to_string())
@@ -68,7 +68,7 @@ pub(super) async fn get_photo_by_id(pool: &DbPool, photo_id: Uuid) -> AppResult<
 }
 
 pub(super) async fn get_photo_by_id_tx(
-    transaction: &mut Transaction<'_, Sqlite>,
+    transaction: &mut Transaction<'_, Postgres>,
     photo_id: Uuid,
 ) -> AppResult<Photo> {
     let row = sqlx::query_as::<_, PhotoRow>(
@@ -76,7 +76,7 @@ pub(super) async fn get_photo_by_id_tx(
         SELECT id, gathering_id, uploaded_by, file_url, thumbnail_url, caption,
                taken_at, created_at, updated_at
         FROM photos
-        WHERE id = ? AND deleted_at IS NULL
+        WHERE id = $1 AND deleted_at IS NULL
         "#,
     )
     .bind(photo_id.to_string())
@@ -96,7 +96,7 @@ pub(super) async fn get_participant_by_id(
         SELECT id, gathering_id, user_id, display_name, role, last_menu_activity_at,
                joined_at, created_at, updated_at
         FROM participants
-        WHERE id = ?
+        WHERE id = $1
         "#,
     )
     .bind(participant_id.to_string())
@@ -113,7 +113,7 @@ pub(super) async fn get_menu_item_by_id(pool: &DbPool, menu_item_id: Uuid) -> Ap
         SELECT id, gathering_id, created_by, updated_by, name, category, quantity,
                unit, owner_name, reference_url, note, status, revision, created_at, updated_at
         FROM menu_items
-        WHERE id = ?
+        WHERE id = $1
         "#,
     )
     .bind(menu_item_id.to_string())
@@ -133,7 +133,7 @@ pub(super) async fn ensure_participant_in_gathering(
         r#"
         SELECT COUNT(*)
         FROM participants
-        WHERE id = ? AND gathering_id = ?
+        WHERE id = $1 AND gathering_id = $2
         "#,
     )
     .bind(participant_id.to_string())
@@ -161,7 +161,7 @@ pub(super) async fn ensure_user_can_manage(
         r#"
         SELECT role
         FROM participants
-        WHERE gathering_id = ? AND user_id = ?
+        WHERE gathering_id = $1 AND user_id = $2
         "#,
     )
     .bind(gathering_id.to_string())
@@ -184,7 +184,7 @@ pub(super) fn ensure_user_is_admin(user: &User) -> AppResult<()> {
 }
 
 pub(super) async fn insert_activity_log_tx(
-    transaction: &mut Transaction<'_, Sqlite>,
+    transaction: &mut Transaction<'_, Postgres>,
     gathering_id: Uuid,
     actor_id: Option<Uuid>,
     action: &str,
@@ -197,7 +197,7 @@ pub(super) async fn insert_activity_log_tx(
         INSERT INTO activity_logs (
             id, gathering_id, actor_id, action, target_type, target_id, detail, created_at
         )
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+        VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
         "#,
     )
     .bind(Uuid::new_v4().to_string())
@@ -215,15 +215,15 @@ pub(super) async fn insert_activity_log_tx(
 }
 
 pub(super) async fn touch_participant_menu_activity_tx(
-    transaction: &mut Transaction<'_, Sqlite>,
+    transaction: &mut Transaction<'_, Postgres>,
     participant_id: Uuid,
 ) -> AppResult<()> {
     let now = Utc::now();
     sqlx::query(
         r#"
         UPDATE participants
-        SET last_menu_activity_at = ?, updated_at = ?
-        WHERE id = ?
+        SET last_menu_activity_at = $1, updated_at = $2
+        WHERE id = $3
         "#,
     )
     .bind(now)

@@ -1,21 +1,16 @@
 use anyhow::Context;
-use sqlx::{
-    SqlitePool,
-    sqlite::{SqliteConnectOptions, SqlitePoolOptions},
-};
-use std::{str::FromStr, time::Duration};
+use sqlx::{PgPool, postgres::PgPoolOptions};
+use std::time::Duration;
 
-pub type DbPool = SqlitePool;
+pub type DbPool = PgPool;
 
 pub async fn connect(database_url: &str) -> anyhow::Result<DbPool> {
-    let options = SqliteConnectOptions::from_str(database_url)
-        .with_context(|| format!("invalid SQLite database URL: {database_url}"))?
-        .busy_timeout(Duration::from_secs(5));
-    let pool = SqlitePoolOptions::new()
-        .max_connections(5)
-        .connect_with(options)
+    let pool = PgPoolOptions::new()
+        .max_connections(10)
+        .acquire_timeout(Duration::from_secs(10))
+        .connect(database_url)
         .await
-        .with_context(|| format!("failed to connect to database at {database_url}"))?;
+        .context("failed to connect to PostgreSQL")?;
 
     sqlx::migrate!("./migrations")
         .run(&pool)

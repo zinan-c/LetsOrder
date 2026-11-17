@@ -60,7 +60,7 @@ pub async fn list_photos(pool: &DbPool, gathering_id: Uuid) -> AppResult<Vec<Pho
         SELECT id, gathering_id, uploaded_by, file_url, thumbnail_url, caption,
                taken_at, created_at, updated_at
         FROM photos
-        WHERE gathering_id = ? AND deleted_at IS NULL
+        WHERE gathering_id = $1 AND deleted_at IS NULL
         ORDER BY created_at DESC
         "#,
     )
@@ -268,12 +268,12 @@ async fn persist_photo(
             id, gathering_id, uploaded_by, file_url, thumbnail_url, caption,
             created_at, updated_at
         )
-        SELECT ?, g.id, p.id, ?, NULL, ?, ?, ?
+        SELECT $1, g.id, p.id, $2, NULL, $3, $4, $5
         FROM gatherings g
-        JOIN participants p ON p.gathering_id = g.id AND p.id = ?
-        WHERE g.id = ?
+        JOIN participants p ON p.gathering_id = g.id AND p.id = $6
+        WHERE g.id = $7
           AND g.status = 'locked'
-          AND g.is_locked = 1
+          AND g.is_locked = true
         "#,
     )
     .bind(metadata.photo_id.to_string())
@@ -362,8 +362,8 @@ pub async fn update_photo_caption(
     sqlx::query(
         r#"
         UPDATE photos
-        SET caption = ?, updated_at = ?
-        WHERE id = ? AND deleted_at IS NULL
+        SET caption = $1, updated_at = $2
+        WHERE id = $3 AND deleted_at IS NULL
         "#,
     )
     .bind(caption)
@@ -401,8 +401,8 @@ pub async fn delete_photo(pool: &DbPool, photo_id: Uuid, actor: &User) -> AppRes
     sqlx::query(
         r#"
         UPDATE photos
-        SET deleted_at = ?, updated_at = ?
-        WHERE id = ? AND deleted_at IS NULL
+        SET deleted_at = $1, updated_at = $2
+        WHERE id = $3 AND deleted_at IS NULL
         "#,
     )
     .bind(now)
@@ -449,7 +449,7 @@ async fn cleanup_deleted_photo_files_in(
         FROM photos
         WHERE deleted_at IS NOT NULL
         ORDER BY deleted_at ASC
-        LIMIT ?
+        LIMIT $1
         "#,
     )
     .bind(limit)
@@ -472,7 +472,7 @@ async fn cleanup_deleted_photo_file(
     resource_root: &Path,
 ) -> AppResult<bool> {
     let file_url: Option<(String,)> =
-        sqlx::query_as("SELECT file_url FROM photos WHERE id = ? AND deleted_at IS NOT NULL")
+        sqlx::query_as("SELECT file_url FROM photos WHERE id = $1 AND deleted_at IS NOT NULL")
             .bind(photo_id.to_string())
             .fetch_optional(pool)
             .await?;
@@ -499,7 +499,7 @@ async fn cleanup_deleted_photo_file(
         }
     }
 
-    let result = sqlx::query("DELETE FROM photos WHERE id = ? AND deleted_at IS NOT NULL")
+    let result = sqlx::query("DELETE FROM photos WHERE id = $1 AND deleted_at IS NOT NULL")
         .bind(photo_id.to_string())
         .execute(pool)
         .await?;
@@ -544,7 +544,7 @@ mod tests {
             INSERT INTO gatherings (
                 id, title, invite_code, status, is_locked, expires_at, created_at, updated_at
             )
-            VALUES (?, 'Photo compensation', ?, 'locked', 1, ?, ?, ?)
+            VALUES ($1, 'Photo compensation', $2, 'locked', true, $3, $4, $5)
             "#,
         )
         .bind(gathering_id.to_string())
@@ -561,7 +561,7 @@ mod tests {
                 id, gathering_id, display_name, role, access_token_hash,
                 joined_at, created_at, updated_at
             )
-            VALUES (?, ?, 'Photo Tester', 'participant', '', ?, ?, ?)
+            VALUES ($1, $2, 'Photo Tester', 'participant', '', $3, $4, $5)
             "#,
         )
         .bind(participant_id.to_string())
@@ -613,7 +613,7 @@ mod tests {
                 "{stage:?} failure should remove staged and final uploads"
             );
 
-            let photo_count: (i64,) = sqlx::query_as("SELECT COUNT(*) FROM photos WHERE id = ?")
+            let photo_count: (i64,) = sqlx::query_as("SELECT COUNT(*) FROM photos WHERE id = $1")
                 .bind(photo_id.to_string())
                 .fetch_one(&pool)
                 .await
@@ -638,7 +638,7 @@ mod tests {
             INSERT INTO gatherings (
                 id, title, invite_code, status, is_locked, expires_at, created_at, updated_at
             )
-            VALUES (?, 'Photo race', ?, 'locked', 1, ?, ?, ?)
+            VALUES ($1, 'Photo race', $2, 'locked', true, $3, $4, $5)
             "#,
         )
         .bind(gathering_id.to_string())
@@ -655,7 +655,7 @@ mod tests {
                 id, gathering_id, display_name, role, access_token_hash,
                 joined_at, created_at, updated_at
             )
-            VALUES (?, ?, 'Photo Race Tester', 'participant', '', ?, ?, ?)
+            VALUES ($1, $2, 'Photo Race Tester', 'participant', '', $3, $4, $5)
             "#,
         )
         .bind(participant_id.to_string())
@@ -687,7 +687,7 @@ mod tests {
 
         let mut reopen_transaction = pool.begin().await.expect("reopen should begin");
         sqlx::query(
-            "UPDATE gatherings SET status = 'active', is_locked = 0, locked_at = NULL WHERE id = ?",
+            "UPDATE gatherings SET status = 'active', is_locked = false, locked_at = NULL WHERE id = $1",
         )
         .bind(gathering_id.to_string())
         .execute(&mut *reopen_transaction)
@@ -720,13 +720,13 @@ mod tests {
         assert!(!staging_path.exists());
         assert!(!final_path.exists());
 
-        let photo_count: (i64,) = sqlx::query_as("SELECT COUNT(*) FROM photos WHERE id = ?")
+        let photo_count: (i64,) = sqlx::query_as("SELECT COUNT(*) FROM photos WHERE id = $1")
             .bind(photo_id.to_string())
             .fetch_one(&pool)
             .await
             .expect("photo count should query");
         let activity_count: (i64,) = sqlx::query_as(
-            "SELECT COUNT(*) FROM activity_logs WHERE gathering_id = ? AND action = 'photo_uploaded'",
+            "SELECT COUNT(*) FROM activity_logs WHERE gathering_id = $1 AND action = 'photo_uploaded'",
         )
         .bind(gathering_id.to_string())
         .fetch_one(&pool)
@@ -753,7 +753,7 @@ mod tests {
             INSERT INTO gatherings (
                 id, title, invite_code, status, is_locked, expires_at, created_at, updated_at
             )
-            VALUES (?, 'Photo metadata atomicity', ?, 'locked', 1, ?, ?, ?)
+            VALUES ($1, 'Photo metadata atomicity', $2, 'locked', true, $3, $4, $5)
             "#,
         )
         .bind(gathering_id.to_string())
@@ -770,7 +770,7 @@ mod tests {
                 id, gathering_id, display_name, role, access_token_hash,
                 joined_at, created_at, updated_at
             )
-            VALUES (?, ?, 'Photo Owner', 'participant', '', ?, ?, ?)
+            VALUES ($1, $2, 'Photo Owner', 'participant', '', $3, $4, $5)
             "#,
         )
         .bind(participant_id.to_string())
@@ -786,7 +786,7 @@ mod tests {
             INSERT INTO photos (
                 id, gathering_id, uploaded_by, file_url, caption, created_at, updated_at
             )
-            VALUES (?, ?, ?, ?, 'Original caption', ?, ?)
+            VALUES ($1, $2, $3, $4, 'Original caption', $5, $6)
             "#,
         )
         .bind(photo_id.to_string())
@@ -825,7 +825,7 @@ mod tests {
             update_photo_caption(&pool, photo_id, "Changed caption".to_string(), &admin).await;
         assert!(matches!(caption_result, Err(AppError::Database(_))));
         let after_caption: (String, Option<chrono::DateTime<Utc>>) =
-            sqlx::query_as("SELECT caption, deleted_at FROM photos WHERE id = ?")
+            sqlx::query_as("SELECT caption, deleted_at FROM photos WHERE id = $1")
                 .bind(photo_id.to_string())
                 .fetch_one(&pool)
                 .await
@@ -836,7 +836,7 @@ mod tests {
         let delete_result = delete_photo(&pool, photo_id, &admin).await;
         assert!(matches!(delete_result, Err(AppError::Database(_))));
         let after_delete: (String, Option<chrono::DateTime<Utc>>) =
-            sqlx::query_as("SELECT caption, deleted_at FROM photos WHERE id = ?")
+            sqlx::query_as("SELECT caption, deleted_at FROM photos WHERE id = $1")
                 .bind(photo_id.to_string())
                 .fetch_one(&pool)
                 .await
@@ -871,7 +871,7 @@ mod tests {
             INSERT INTO gatherings (
                 id, title, invite_code, status, is_locked, expires_at, created_at, updated_at
             )
-            VALUES (?, 'Photo cleanup', ?, 'locked', 1, ?, ?, ?)
+            VALUES ($1, 'Photo cleanup', $2, 'locked', true, $3, $4, $5)
             "#,
         )
         .bind(gathering_id.to_string())
@@ -888,7 +888,7 @@ mod tests {
                 id, gathering_id, display_name, role, access_token_hash,
                 joined_at, created_at, updated_at
             )
-            VALUES (?, ?, 'Cleanup Owner', 'participant', '', ?, ?, ?)
+            VALUES ($1, $2, 'Cleanup Owner', 'participant', '', $3, $4, $5)
             "#,
         )
         .bind(participant_id.to_string())
@@ -905,7 +905,7 @@ mod tests {
                 id, gathering_id, uploaded_by, file_url, caption,
                 created_at, updated_at, deleted_at
             )
-            VALUES (?, ?, ?, ?, 'Deleted photo', ?, ?, ?)
+            VALUES ($1, $2, $3, $4, 'Deleted photo', $5, $6, $7)
             "#,
         )
         .bind(photo_id.to_string())
@@ -924,7 +924,7 @@ mod tests {
             .expect("deleted photo cleanup should succeed");
         assert_eq!(cleaned, 1);
         assert!(!file_path.exists());
-        let photo_count: (i64,) = sqlx::query_as("SELECT COUNT(*) FROM photos WHERE id = ?")
+        let photo_count: (i64,) = sqlx::query_as("SELECT COUNT(*) FROM photos WHERE id = $1")
             .bind(photo_id.to_string())
             .fetch_one(&pool)
             .await

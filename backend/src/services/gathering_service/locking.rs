@@ -65,10 +65,10 @@ pub async fn lock_expired_gatherings(pool: &DbPool, limit: i64) -> AppResult<Vec
         SELECT id
         FROM gatherings
         WHERE status = 'active'
-          AND is_locked = 0
-          AND expires_at <= ?
+          AND is_locked = false
+          AND expires_at <= $1
         ORDER BY expires_at ASC
-        LIMIT ?
+        LIMIT $2
         "#,
     )
     .bind(now)
@@ -103,11 +103,11 @@ async fn transition_gathering_to_locked(
                 r#"
                 UPDATE gatherings
                 SET status = 'locked',
-                    is_locked = 1,
-                    expires_at = ?,
-                    locked_at = ?,
-                    updated_at = ?
-                WHERE id = ? AND status = 'active' AND is_locked = 0
+                    is_locked = true,
+                    expires_at = $1,
+                    locked_at = $2,
+                    updated_at = $3
+                WHERE id = $4 AND status = 'active' AND is_locked = false
                 "#,
             )
             .bind(now)
@@ -122,13 +122,13 @@ async fn transition_gathering_to_locked(
                 r#"
                 UPDATE gatherings
                 SET status = 'locked',
-                    is_locked = 1,
-                    locked_at = COALESCE(locked_at, ?),
-                    updated_at = ?
-                WHERE id = ?
+                    is_locked = true,
+                    locked_at = COALESCE(locked_at, $1),
+                    updated_at = $2
+                WHERE id = $3
                   AND status = 'active'
-                  AND is_locked = 0
-                  AND expires_at <= ?
+                  AND is_locked = false
+                  AND expires_at <= $4
                 "#,
             )
             .bind(now)
@@ -196,7 +196,7 @@ mod tests {
             INSERT INTO gatherings (
                 id, title, invite_code, status, is_locked, expires_at, created_at, updated_at
             )
-            VALUES (?, 'Background expiry race', ?, 'active', 0, ?, ?, ?)
+            VALUES ($1, 'Background expiry race', $2, 'active', false, $3, $4, $5)
             "#,
         )
         .bind(gathering_id.to_string())
@@ -209,7 +209,7 @@ mod tests {
         .expect("gathering should insert");
 
         let selected: (i64,) =
-            sqlx::query_as("SELECT COUNT(*) FROM gatherings WHERE id = ? AND expires_at <= ?")
+            sqlx::query_as("SELECT COUNT(*) FROM gatherings WHERE id = $1 AND expires_at <= $2")
                 .bind(gathering_id.to_string())
                 .bind(candidate_time)
                 .fetch_one(&pool)
@@ -217,7 +217,7 @@ mod tests {
                 .expect("candidate should query");
         assert_eq!(selected.0, 1);
 
-        sqlx::query("UPDATE gatherings SET expires_at = ?, updated_at = ? WHERE id = ?")
+        sqlx::query("UPDATE gatherings SET expires_at = $1, updated_at = $2 WHERE id = $3")
             .bind(extended_until)
             .bind(Utc::now())
             .bind(gathering_id.to_string())
@@ -257,7 +257,7 @@ mod tests {
             INSERT INTO gatherings (
                 id, title, invite_code, status, is_locked, expires_at, created_at, updated_at
             )
-            VALUES (?, 'Request expiry race', ?, 'active', 0, ?, ?, ?)
+            VALUES ($1, 'Request expiry race', $2, 'active', false, $3, $4, $5)
             "#,
         )
         .bind(gathering_id.to_string())
@@ -272,7 +272,7 @@ mod tests {
         let stale = get_gathering_by_id(&pool, gathering_id)
             .await
             .expect("stale gathering should load");
-        sqlx::query("UPDATE gatherings SET expires_at = ?, updated_at = ? WHERE id = ?")
+        sqlx::query("UPDATE gatherings SET expires_at = $1, updated_at = $2 WHERE id = $3")
             .bind(extended_until)
             .bind(Utc::now())
             .bind(gathering_id.to_string())

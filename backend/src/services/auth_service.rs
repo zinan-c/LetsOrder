@@ -4,7 +4,7 @@ use argon2::{
 };
 use chrono::{Duration, Utc};
 use sha2::{Digest, Sha256};
-use sqlx::{Sqlite, Transaction};
+use sqlx::{Postgres, Transaction};
 use std::sync::{Arc, LazyLock};
 use tokio::sync::Semaphore;
 use uuid::Uuid;
@@ -40,7 +40,7 @@ pub async fn login(pool: &DbPool, payload: LoginRequest) -> AppResult<AuthRespon
         r#"
         SELECT id, password_hash
         FROM users
-        WHERE username = ?
+        WHERE username = $1
         "#,
     )
     .bind(username)
@@ -57,7 +57,7 @@ pub async fn login(pool: &DbPool, payload: LoginRequest) -> AppResult<AuthRespon
     }
 
     if !password_hash.starts_with("$argon2") {
-        sqlx::query("UPDATE users SET password_hash = ?, updated_at = ? WHERE id = ?")
+        sqlx::query("UPDATE users SET password_hash = $1, updated_at = $2 WHERE id = $3")
             .bind(hash_password(&payload.password).await?)
             .bind(Utc::now())
             .bind(user_id.to_string())
@@ -87,7 +87,7 @@ pub async fn reconcile_system_admin_credential(
         r#"
         SELECT id, password_hash
         FROM users
-        WHERE username = ?
+        WHERE username = $1
         "#,
     )
     .bind(SYSTEM_ADMIN_USERNAME)
@@ -105,8 +105,8 @@ pub async fn reconcile_system_admin_credential(
                 sqlx::query(
                     r#"
                     UPDATE users
-                    SET display_name = ?, password_hash = ?, role = 'admin', updated_at = ?
-                    WHERE id = ?
+                    SET display_name = $1, password_hash = $2, role = 'admin', updated_at = $3
+                    WHERE id = $4
                     "#,
                 )
                 .bind(SYSTEM_ADMIN_USERNAME)
@@ -125,7 +125,7 @@ pub async fn reconcile_system_admin_credential(
                 INSERT INTO users (
                     id, username, display_name, password_hash, role, created_at, updated_at
                 )
-                VALUES (?, ?, ?, ?, 'admin', ?, ?)
+                VALUES ($1, $2, $3, $4, 'admin', $5, $6)
                 "#,
             )
             .bind(default_user_id.to_string())
@@ -142,7 +142,7 @@ pub async fn reconcile_system_admin_credential(
     };
 
     if credential_rotated {
-        sqlx::query("DELETE FROM auth_sessions WHERE user_id = ?")
+        sqlx::query("DELETE FROM auth_sessions WHERE user_id = $1")
             .bind(user_id.to_string())
             .execute(&mut *transaction)
             .await?;
@@ -179,7 +179,7 @@ pub async fn register(pool: &DbPool, payload: RegisterRequest) -> AppResult<Auth
             INSERT INTO users (
                 id, username, display_name, password_hash, role, created_at, updated_at
             )
-            VALUES (?, ?, ?, ?, 'user', ?, ?)
+            VALUES ($1, $2, $3, $4, 'user', $5, $6)
             ON CONFLICT(username) DO NOTHING
             "#,
         )
@@ -236,7 +236,7 @@ pub async fn logout(pool: &DbPool, token: &str) -> AppResult<()> {
     sqlx::query(
         r#"
         DELETE FROM auth_sessions
-        WHERE token = ?
+        WHERE token = $1
         "#,
     )
     .bind(token.trim())
@@ -249,7 +249,7 @@ pub async fn logout(pool: &DbPool, token: &str) -> AppResult<()> {
 pub async fn create_websocket_ticket(pool: &DbPool, token: &str) -> AppResult<String> {
     let user = user_from_token(pool, token).await?;
     let ticket = Uuid::new_v4().to_string();
-    sqlx::query("INSERT INTO websocket_tickets (ticket, user_id, expires_at) VALUES (?, ?, ?)")
+    sqlx::query("INSERT INTO websocket_tickets (ticket, user_id, expires_at) VALUES ($1, $2, $3)")
         .bind(&ticket)
         .bind(user.id.to_string())
         .bind(Utc::now() + Duration::minutes(1))
@@ -262,7 +262,7 @@ pub async fn consume_websocket_ticket(pool: &DbPool, ticket: &str) -> AppResult<
     let Some((user_id,)) = sqlx::query_as::<_, (String,)>(
         r#"
         DELETE FROM websocket_tickets
-        WHERE ticket = ? AND expires_at > ?
+        WHERE ticket = $1 AND expires_at > $2
         RETURNING user_id
         "#,
     )
@@ -277,7 +277,7 @@ pub async fn consume_websocket_ticket(pool: &DbPool, ticket: &str) -> AppResult<
 }
 
 pub async fn cleanup_expired_websocket_tickets(pool: &DbPool) -> AppResult<u64> {
-    let result = sqlx::query("DELETE FROM websocket_tickets WHERE expires_at <= ?")
+    let result = sqlx::query("DELETE FROM websocket_tickets WHERE expires_at <= $1")
         .bind(Utc::now())
         .execute(pool)
         .await?;
@@ -319,10 +319,10 @@ pub async fn update_account(
     sqlx::query(
         r#"
         UPDATE users
-        SET display_name = ?,
-            password_hash = COALESCE(?, password_hash),
-            updated_at = ?
-        WHERE id = ?
+        SET display_name = $1,
+            password_hash = COALESCE($2, password_hash),
+            updated_at = $3
+        WHERE id = $4
         "#,
     )
     .bind(display_name)
@@ -333,7 +333,7 @@ pub async fn update_account(
     .await?;
 
     if password_changed {
-        sqlx::query("DELETE FROM auth_sessions WHERE user_id = ? AND token != ?")
+        sqlx::query("DELETE FROM auth_sessions WHERE user_id = $1 AND token != $2")
             .bind(user.id.to_string())
             .bind(token)
             .execute(&mut *transaction)
@@ -343,8 +343,8 @@ pub async fn update_account(
     sqlx::query(
         r#"
         UPDATE participants
-        SET display_name = ?, updated_at = ?
-        WHERE user_id = ?
+        SET display_name = $1, updated_at = $2
+        WHERE user_id = $3
         "#,
     )
     .bind(display_name)
@@ -367,7 +367,7 @@ pub async fn list_members(pool: &DbPool, token: &str) -> AppResult<Vec<User>> {
         FROM users
         ORDER BY
             CASE WHEN role = 'admin' THEN 0 ELSE 1 END,
-            display_name COLLATE NOCASE ASC,
+            LOWER(display_name) ASC,
             created_at DESC
         "#,
     )
@@ -415,10 +415,10 @@ pub async fn update_member(
     sqlx::query(
         r#"
         UPDATE users
-        SET display_name = ?,
-            password_hash = COALESCE(?, password_hash),
-            updated_at = ?
-        WHERE id = ?
+        SET display_name = $1,
+            password_hash = COALESCE($2, password_hash),
+            updated_at = $3
+        WHERE id = $4
         "#,
     )
     .bind(display_name)
@@ -429,7 +429,7 @@ pub async fn update_member(
     .await?;
 
     if password_changed {
-        sqlx::query("DELETE FROM auth_sessions WHERE user_id = ?")
+        sqlx::query("DELETE FROM auth_sessions WHERE user_id = $1")
             .bind(user_id.to_string())
             .execute(&mut *transaction)
             .await?;
@@ -438,8 +438,8 @@ pub async fn update_member(
     sqlx::query(
         r#"
         UPDATE participants
-        SET display_name = ?, updated_at = ?
-        WHERE user_id = ?
+        SET display_name = $1, updated_at = $2
+        WHERE user_id = $3
         "#,
     )
     .bind(display_name)
@@ -463,7 +463,7 @@ pub async fn user_from_token(pool: &DbPool, token: &str) -> AppResult<User> {
         r#"
         SELECT user_id, expires_at
         FROM auth_sessions
-        WHERE token = ?
+        WHERE token = $1
         "#,
     )
     .bind(token)
@@ -506,7 +506,7 @@ pub async fn ensure_participant_for_user(
         {
             Ok(participant_id) => match transaction.commit().await {
                 Ok(()) => break participant_id,
-                Err(error) if is_retryable_sqlite_lock(&error) => {
+                Err(error) if is_retryable_postgres_transaction(&error) => {
                     if retries >= 2 {
                         return Err(AppError::Database(error));
                     }
@@ -515,7 +515,7 @@ pub async fn ensure_participant_for_user(
                 }
                 Err(error) => return Err(AppError::Database(error)),
             },
-            Err(AppError::Database(error)) if is_retryable_sqlite_lock(&error) => {
+            Err(AppError::Database(error)) if is_retryable_postgres_transaction(&error) => {
                 if retries >= 2 {
                     return Err(AppError::Database(error));
                 }
@@ -528,18 +528,18 @@ pub async fn ensure_participant_for_user(
     get_participant_by_id(pool, participant_id).await
 }
 
-fn is_retryable_sqlite_lock(error: &sqlx::Error) -> bool {
-    error.to_string().contains("database is locked")
+fn is_retryable_postgres_transaction(error: &sqlx::Error) -> bool {
+    error.as_database_error().and_then(|db| db.code()).is_some_and(|code| code == "40001" || code == "40P01")
 }
 
 async fn ensure_participant_for_user_tx(
-    transaction: &mut Transaction<'_, Sqlite>,
+    transaction: &mut Transaction<'_, Postgres>,
     gathering_id: Uuid,
     user_id: Uuid,
     display_name: &str,
 ) -> AppResult<Uuid> {
     if let Some((participant_id,)) = sqlx::query_as::<_, (String,)>(
-        "SELECT id FROM participants WHERE gathering_id = ? AND user_id = ?",
+        "SELECT id FROM participants WHERE gathering_id = $1 AND user_id = $2",
     )
     .bind(gathering_id.to_string())
     .bind(user_id.to_string())
@@ -553,10 +553,11 @@ async fn ensure_participant_for_user_tx(
     let now = Utc::now();
     let result = sqlx::query(
         r#"
-        INSERT OR IGNORE INTO participants (
+        INSERT INTO participants (
             id, gathering_id, user_id, display_name, role, access_token_hash, joined_at, created_at, updated_at
         )
-        VALUES (?, ?, ?, ?, 'participant', ?, ?, ?, ?)
+        VALUES ($1, $2, $3, $4, 'participant', $5, $6, $7, $8)
+        ON CONFLICT (gathering_id, user_id) WHERE user_id IS NOT NULL DO NOTHING
         "#,
     )
     .bind(participant_id.to_string())
@@ -572,7 +573,7 @@ async fn ensure_participant_for_user_tx(
 
     if result.rows_affected() == 0 {
         let existing = sqlx::query_as::<_, (String,)>(
-            "SELECT id FROM participants WHERE gathering_id = ? AND user_id = ?",
+            "SELECT id FROM participants WHERE gathering_id = $1 AND user_id = $2",
         )
         .bind(gathering_id.to_string())
         .bind(user_id.to_string())
@@ -586,7 +587,7 @@ async fn ensure_participant_for_user_tx(
         INSERT INTO activity_logs (
             id, gathering_id, actor_id, action, target_type, target_id, detail, created_at
         )
-        VALUES (?, ?, ?, 'participant_joined', 'participant', ?, NULL, ?)
+        VALUES ($1, $2, $3, 'participant_joined', 'participant', $4, NULL, $5)
         "#,
     )
     .bind(Uuid::new_v4().to_string())
@@ -609,7 +610,7 @@ pub async fn participant_for_user(
         r#"
         SELECT id
         FROM participants
-        WHERE gathering_id = ? AND user_id = ?
+        WHERE gathering_id = $1 AND user_id = $2
         "#,
     )
     .bind(gathering_id.to_string())
@@ -634,7 +635,7 @@ async fn create_session(pool: &DbPool, user_id: Uuid) -> AppResult<String> {
 }
 
 async fn create_session_tx(
-    transaction: &mut Transaction<'_, Sqlite>,
+    transaction: &mut Transaction<'_, Postgres>,
     user_id: Uuid,
 ) -> AppResult<String> {
     let token = Uuid::new_v4().to_string();
@@ -643,7 +644,7 @@ async fn create_session_tx(
     sqlx::query(
         r#"
         INSERT INTO auth_sessions (token, user_id, created_at, expires_at)
-        VALUES (?, ?, ?, ?)
+        VALUES ($1, $2, $3, $4)
         "#,
     )
     .bind(&token)
@@ -676,7 +677,7 @@ async fn gathering_id_by_invite_code(pool: &DbPool, invite_code: &str) -> AppRes
         r#"
         SELECT id
         FROM gatherings
-        WHERE invite_code = ?
+        WHERE invite_code = $1
         "#,
     )
     .bind(invite_code)
@@ -692,7 +693,7 @@ async fn get_user_by_id(pool: &DbPool, user_id: Uuid) -> AppResult<User> {
         r#"
         SELECT id, username, display_name, role, created_at, updated_at
         FROM users
-        WHERE id = ?
+        WHERE id = $1
         "#,
     )
     .bind(user_id.to_string())
@@ -709,7 +710,7 @@ async fn get_participant_by_id(pool: &DbPool, participant_id: Uuid) -> AppResult
         SELECT id, gathering_id, user_id, display_name, role, last_menu_activity_at,
                joined_at, created_at, updated_at
         FROM participants
-        WHERE id = ?
+        WHERE id = $1
         "#,
     )
     .bind(participant_id.to_string())
@@ -726,7 +727,7 @@ async fn unique_username(pool: &DbPool, display_name: &str) -> AppResult<String>
     let mut suffix = 2;
 
     loop {
-        let exists: (i64,) = sqlx::query_as("SELECT COUNT(*) FROM users WHERE username = ?")
+        let exists: (i64,) = sqlx::query_as("SELECT COUNT(*) FROM users WHERE username = $1")
             .bind(&candidate)
             .fetch_one(pool)
             .await?;

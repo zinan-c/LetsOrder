@@ -48,7 +48,7 @@ pub async fn create_gathering(
             INSERT INTO gatherings (
                 id, title, description, invite_code, status, is_locked, starts_at, expires_at, created_at, updated_at
             )
-            VALUES (?, ?, ?, ?, 'active', 0, ?, ?, ?, ?)
+            VALUES ($1, $2, $3, $4, 'active', false, $5, $6, $7, $8)
             "#,
         )
         .bind(gathering_id.to_string())
@@ -76,7 +76,7 @@ pub async fn create_gathering(
             INSERT INTO participants (
                 id, gathering_id, display_name, role, access_token_hash, joined_at, created_at, updated_at
             )
-            VALUES (?, ?, ?, 'host', ?, ?, ?, ?)
+            VALUES ($1, $2, $3, 'host', $4, $5, $6, $7)
             "#,
         )
         .bind(host_id.to_string())
@@ -132,10 +132,10 @@ pub async fn claim_host(
         r#"
         SELECT id
         FROM participants
-        WHERE gathering_id = ?
+        WHERE gathering_id = $1
           AND role = 'host'
           AND user_id IS NULL
-          AND access_token_hash = ?
+          AND access_token_hash = $2
         "#,
     )
     .bind(gathering_id.to_string())
@@ -149,7 +149,7 @@ pub async fn claim_host(
     };
 
     let existing_participant: Option<(String,)> =
-        sqlx::query_as("SELECT id FROM participants WHERE gathering_id = ? AND user_id = ?")
+        sqlx::query_as("SELECT id FROM participants WHERE gathering_id = $1 AND user_id = $2")
             .bind(gathering_id.to_string())
             .bind(user.id.to_string())
             .fetch_optional(&mut *transaction)
@@ -160,7 +160,7 @@ pub async fn claim_host(
             .map_err(|error| AppError::Validation(format!("invalid participant id: {error}")))?;
         let now = Utc::now();
         sqlx::query(
-            "UPDATE participants SET role = 'host', display_name = ?, updated_at = ? WHERE id = ?",
+            "UPDATE participants SET role = 'host', display_name = $1, updated_at = $2 WHERE id = $3",
         )
         .bind(&user.display_name)
         .bind(now)
@@ -168,7 +168,7 @@ pub async fn claim_host(
         .execute(&mut *transaction)
         .await?;
 
-        sqlx::query("UPDATE activity_logs SET actor_id = ? WHERE actor_id = ?")
+        sqlx::query("UPDATE activity_logs SET actor_id = $1 WHERE actor_id = $2")
             .bind(&participant_id)
             .bind(&host_id)
             .execute(&mut *transaction)
@@ -177,11 +177,11 @@ pub async fn claim_host(
         let delete_result = sqlx::query(
             r#"
             DELETE FROM participants
-            WHERE id = ?
-              AND gathering_id = ?
+            WHERE id = $1
+              AND gathering_id = $2
               AND role = 'host'
               AND user_id IS NULL
-              AND access_token_hash = ?
+              AND access_token_hash = $3
             "#,
         )
         .bind(&host_id)
@@ -215,11 +215,11 @@ pub async fn claim_host(
     let result = sqlx::query(
         r#"
         UPDATE participants
-        SET user_id = ?, display_name = ?, access_token_hash = '', updated_at = ?
-        WHERE gathering_id = ?
+        SET user_id = $1, display_name = $2, access_token_hash = '', updated_at = $3
+        WHERE gathering_id = $4
           AND role = 'host'
           AND user_id IS NULL
-          AND access_token_hash = ?
+          AND access_token_hash = $5
         "#,
     )
     .bind(user.id.to_string())
@@ -265,7 +265,7 @@ pub async fn get_gathering_by_invite_code(
         SELECT id, title, description, invite_code, status, starts_at, expires_at,
                is_locked, locked_at, archived_at, created_at, updated_at
         FROM gatherings
-        WHERE invite_code = ?
+        WHERE invite_code = $1
         "#,
     )
     .bind(invite_code)
@@ -326,8 +326,8 @@ pub async fn list_active_gatherings(pool: &DbPool) -> AppResult<Vec<GatheringLis
         LEFT JOIN menu_items m ON m.gathering_id = g.id
         LEFT JOIN participants p ON p.gathering_id = g.id
         WHERE g.status = 'active'
-          AND g.is_locked = 0
-          AND g.expires_at > ?
+          AND g.is_locked = false
+          AND g.expires_at > $1
         GROUP BY g.id
         ORDER BY g.expires_at ASC, g.created_at DESC
         "#,
@@ -366,7 +366,7 @@ pub async fn list_gatherings_for_user(
               SELECT 1
               FROM participants current_participant
               WHERE current_participant.gathering_id = g.id
-                AND current_participant.user_id = ?
+                AND current_participant.user_id = $1
           )
         GROUP BY g.id
         ORDER BY g.created_at DESC
@@ -393,9 +393,9 @@ pub async fn archive_gathering(
         r#"
         UPDATE gatherings
         SET status = 'archived',
-            archived_at = COALESCE(archived_at, ?),
-            updated_at = ?
-        WHERE id = ?
+            archived_at = COALESCE(archived_at, $1),
+            updated_at = $2
+        WHERE id = $3
         "#,
     )
     .bind(now)
@@ -445,12 +445,12 @@ pub async fn update_gathering_deadline(
     sqlx::query(
         r#"
         UPDATE gatherings
-        SET expires_at = ?,
-            status = CASE WHEN ? THEN 'locked' ELSE 'active' END,
-            is_locked = CASE WHEN ? THEN 1 ELSE 0 END,
-            locked_at = CASE WHEN ? THEN COALESCE(locked_at, ?) ELSE NULL END,
-            updated_at = ?
-        WHERE id = ? AND status != 'archived'
+        SET expires_at = $1,
+            status = CASE WHEN $2 THEN 'locked' ELSE 'active' END,
+            is_locked = CASE WHEN $3 THEN true ELSE false END,
+            locked_at = CASE WHEN $4 THEN COALESCE(locked_at, $5) ELSE NULL END,
+            updated_at = $6
+        WHERE id = $7 AND status != 'archived'
         "#,
     )
     .bind(payload.expires_at)
@@ -529,7 +529,7 @@ pub async fn list_participants(pool: &DbPool, gathering_id: Uuid) -> AppResult<V
                p.joined_at, p.created_at, p.updated_at
         FROM participants p
         LEFT JOIN users u ON u.id = p.user_id
-        WHERE p.gathering_id = ?
+        WHERE p.gathering_id = $1
           AND p.display_name != 'suite-admin'
           AND COALESCE(u.role, '') != 'admin'
         ORDER BY COALESCE(last_menu_activity_at, joined_at) DESC
@@ -581,7 +581,7 @@ mod tests {
                 id, title, invite_code, status, is_locked, expires_at, locked_at,
                 created_at, updated_at
             )
-            VALUES (?, 'Transaction test', ?, ?, ?, ?, ?, ?, ?)
+            VALUES ($1, 'Transaction test', $2, $3, $4, $5, $6, $7, $8)
             "#,
         )
         .bind(gathering_id.to_string())
@@ -604,7 +604,7 @@ mod tests {
             INSERT INTO gatherings (
                 id, title, invite_code, status, is_locked, expires_at, created_at, updated_at
             )
-            VALUES (?, 'Invite code conflict test', ?, 'active', 0, ?, ?, ?)
+            VALUES ($1, 'Invite code conflict test', $2, 'active', false, $3, $4, $5)
             "#,
         )
         .bind(Uuid::new_v4().to_string())
@@ -713,7 +713,7 @@ mod tests {
         assert!(result.is_err());
 
         let state: (String, Option<chrono::DateTime<Utc>>) =
-            sqlx::query_as("SELECT status, archived_at FROM gatherings WHERE id = ?")
+            sqlx::query_as("SELECT status, archived_at FROM gatherings WHERE id = $1")
                 .bind(gathering_id.to_string())
                 .fetch_one(&pool)
                 .await
@@ -721,7 +721,7 @@ mod tests {
         assert_eq!(state, ("active".to_string(), None));
 
         let activity_count: (i64,) =
-            sqlx::query_as("SELECT COUNT(*) FROM activity_logs WHERE gathering_id = ?")
+            sqlx::query_as("SELECT COUNT(*) FROM activity_logs WHERE gathering_id = $1")
                 .bind(gathering_id.to_string())
                 .fetch_one(&pool)
                 .await
@@ -766,7 +766,7 @@ mod tests {
         assert!(result.is_err());
 
         let state: (String, bool, chrono::DateTime<Utc>) =
-            sqlx::query_as("SELECT status, is_locked, expires_at FROM gatherings WHERE id = ?")
+            sqlx::query_as("SELECT status, is_locked, expires_at FROM gatherings WHERE id = $1")
                 .bind(gathering_id.to_string())
                 .fetch_one(&pool)
                 .await
@@ -776,7 +776,7 @@ mod tests {
         assert_eq!(state.2, previous_expires_at);
 
         let activity_count: (i64,) =
-            sqlx::query_as("SELECT COUNT(*) FROM activity_logs WHERE gathering_id = ?")
+            sqlx::query_as("SELECT COUNT(*) FROM activity_logs WHERE gathering_id = $1")
                 .bind(gathering_id.to_string())
                 .fetch_one(&pool)
                 .await

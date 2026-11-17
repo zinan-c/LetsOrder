@@ -11,7 +11,7 @@ const DEFAULT_ADMIN_PASSWORD: &str = "Admin_1234";
 impl Config {
     pub fn from_env() -> anyhow::Result<Self> {
         let database_url = std::env::var("DATABASE_URL")
-            .unwrap_or_else(|_| "sqlite://letsorder.db?mode=rwc".to_string());
+            .map_err(|_| anyhow::anyhow!("DATABASE_URL is required"))?;
         let port = std::env::var("PORT")
             .ok()
             .and_then(|value| value.parse().ok())

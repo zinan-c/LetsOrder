@@ -22,12 +22,12 @@ pub async fn list_menu_ratings(
         r#"
         SELECT
             m.id AS menu_item_id,
-            AVG(r.rating) AS average_rating,
+            AVG(r.rating)::double precision AS average_rating,
             COUNT(r.id) AS rating_count,
-            MAX(CASE WHEN r.participant_id = ? THEN r.rating ELSE NULL END) AS my_rating
+            MAX(CASE WHEN r.participant_id = $1 THEN r.rating ELSE NULL END) AS my_rating
         FROM menu_items m
         LEFT JOIN menu_item_ratings r ON r.menu_item_id = m.id
-        WHERE m.gathering_id = ?
+        WHERE m.gathering_id = $2
         GROUP BY m.id
         ORDER BY m.created_at ASC
         "#,
@@ -63,7 +63,7 @@ pub async fn rate_menu_item(
         r#"
         SELECT gathering_id
         FROM menu_items
-        WHERE id = ?
+        WHERE id = $1
         "#,
     )
     .bind(menu_item_id.to_string())
@@ -79,13 +79,13 @@ pub async fn rate_menu_item(
         INSERT INTO menu_item_ratings (
             id, menu_item_id, participant_id, rating, created_at, updated_at
         )
-        SELECT ?, m.id, p.id, ?, ?, ?
+        SELECT $1, m.id, p.id, $2, $3, $4
         FROM menu_items m
         JOIN gatherings g ON g.id = m.gathering_id
-        JOIN participants p ON p.id = ? AND p.gathering_id = g.id
-        WHERE m.id = ?
+        JOIN participants p ON p.id = $5 AND p.gathering_id = g.id
+        WHERE m.id = $6
           AND g.status = 'locked'
-          AND g.is_locked = 1
+          AND g.is_locked = true
         ON CONFLICT(menu_item_id, participant_id) DO UPDATE SET
             rating = excluded.rating,
             updated_at = excluded.updated_at
@@ -163,7 +163,7 @@ mod tests {
             INSERT INTO gatherings (
                 id, title, invite_code, status, is_locked, expires_at, created_at, updated_at
             )
-            VALUES (?, 'Rating visibility', ?, 'active', 0, ?, ?, ?)
+            VALUES ($1, 'Rating visibility', $2, 'active', false, $3, $4, $5)
             "#,
         )
         .bind(gathering_id.to_string())
@@ -180,7 +180,7 @@ mod tests {
                 id, gathering_id, display_name, role, access_token_hash,
                 joined_at, created_at, updated_at
             )
-            VALUES (?, ?, 'Rating Viewer', 'participant', '', ?, ?, ?)
+            VALUES ($1, $2, 'Rating Viewer', 'participant', '', $3, $4, $5)
             "#,
         )
         .bind(participant_id.to_string())
@@ -196,7 +196,7 @@ mod tests {
             INSERT INTO menu_items (
                 id, gathering_id, created_by, name, quantity, status, created_at, updated_at
             )
-            VALUES (?, ?, ?, 'Visibility test dish', 1, 'planned', ?, ?)
+            VALUES ($1, $2, $3, 'Visibility test dish', 1, 'planned', $4, $5)
             "#,
         )
         .bind(menu_item_id.to_string())
@@ -211,7 +211,7 @@ mod tests {
         let active_result = list_menu_ratings(&pool, gathering_id, Some(participant_id)).await;
         assert!(matches!(active_result, Err(AppError::Forbidden)));
 
-        sqlx::query("UPDATE gatherings SET status = 'draft', is_locked = 0 WHERE id = ?")
+        sqlx::query("UPDATE gatherings SET status = 'draft', is_locked = false WHERE id = $1")
             .bind(gathering_id.to_string())
             .execute(&pool)
             .await
@@ -219,7 +219,7 @@ mod tests {
         let draft_result = list_menu_ratings(&pool, gathering_id, Some(participant_id)).await;
         assert!(matches!(draft_result, Err(AppError::Forbidden)));
 
-        sqlx::query("UPDATE gatherings SET status = 'locked', is_locked = 1 WHERE id = ?")
+        sqlx::query("UPDATE gatherings SET status = 'locked', is_locked = true WHERE id = $1")
             .bind(gathering_id.to_string())
             .execute(&pool)
             .await
@@ -235,7 +235,7 @@ mod tests {
             INSERT INTO menu_item_ratings (
                 id, menu_item_id, participant_id, rating, created_at, updated_at
             )
-            VALUES (?, ?, ?, 4, ?, ?)
+            VALUES ($1, $2, $3, 4, $4, $5)
             "#,
         )
         .bind(rating_id.to_string())
@@ -255,7 +255,7 @@ mod tests {
         assert_eq!(rated_locked_result[0].my_rating, Some(4));
 
         sqlx::query(
-            "UPDATE gatherings SET status = 'active', is_locked = 0, locked_at = NULL WHERE id = ?",
+            "UPDATE gatherings SET status = 'active', is_locked = false, locked_at = NULL WHERE id = $1",
         )
         .bind(gathering_id.to_string())
         .execute(&pool)
@@ -264,7 +264,7 @@ mod tests {
         let reopened_result = list_menu_ratings(&pool, gathering_id, Some(participant_id)).await;
         assert!(matches!(reopened_result, Err(AppError::Forbidden)));
 
-        sqlx::query("UPDATE gatherings SET status = 'archived', is_locked = 0 WHERE id = ?")
+        sqlx::query("UPDATE gatherings SET status = 'archived', is_locked = false WHERE id = $1")
             .bind(gathering_id.to_string())
             .execute(&pool)
             .await
@@ -293,7 +293,7 @@ mod tests {
             INSERT INTO gatherings (
                 id, title, invite_code, status, is_locked, expires_at, created_at, updated_at
             )
-            VALUES (?, 'Rating race', ?, 'locked', 1, ?, ?, ?)
+            VALUES ($1, 'Rating race', $2, 'locked', true, $3, $4, $5)
             "#,
         )
         .bind(gathering_id.to_string())
@@ -310,7 +310,7 @@ mod tests {
                 id, gathering_id, display_name, role, access_token_hash,
                 joined_at, created_at, updated_at
             )
-            VALUES (?, ?, 'Rating Tester', 'participant', '', ?, ?, ?)
+            VALUES ($1, $2, 'Rating Tester', 'participant', '', $3, $4, $5)
             "#,
         )
         .bind(participant_id.to_string())
@@ -326,7 +326,7 @@ mod tests {
             INSERT INTO menu_items (
                 id, gathering_id, created_by, name, quantity, status, created_at, updated_at
             )
-            VALUES (?, ?, ?, 'Rated dish', 1, 'planned', ?, ?)
+            VALUES ($1, $2, $3, 'Rated dish', 1, 'planned', $4, $5)
             "#,
         )
         .bind(menu_item_id.to_string())
@@ -340,7 +340,7 @@ mod tests {
 
         let mut reopen_transaction = pool.begin().await.expect("reopen should begin");
         sqlx::query(
-            "UPDATE gatherings SET status = 'active', is_locked = 0, locked_at = NULL WHERE id = ?",
+            "UPDATE gatherings SET status = 'active', is_locked = false, locked_at = NULL WHERE id = $1",
         )
         .bind(gathering_id.to_string())
         .execute(&mut *reopen_transaction)
@@ -367,13 +367,13 @@ mod tests {
         assert!(matches!(result, Err(AppError::Forbidden)));
 
         let rating_count: (i64,) =
-            sqlx::query_as("SELECT COUNT(*) FROM menu_item_ratings WHERE menu_item_id = ?")
+            sqlx::query_as("SELECT COUNT(*) FROM menu_item_ratings WHERE menu_item_id = $1")
                 .bind(menu_item_id.to_string())
                 .fetch_one(&pool)
                 .await
                 .expect("rating count should query");
         let activity_count: (i64,) = sqlx::query_as(
-            "SELECT COUNT(*) FROM activity_logs WHERE gathering_id = ? AND action = 'menu_item_rated'",
+            "SELECT COUNT(*) FROM activity_logs WHERE gathering_id = $1 AND action = 'menu_item_rated'",
         )
         .bind(gathering_id.to_string())
         .fetch_one(&pool)

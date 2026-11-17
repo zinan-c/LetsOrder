@@ -52,7 +52,7 @@ async fn handle_socket(mut socket: WebSocket, state: AppState, user_id: uuid::Uu
             && role != "admin"
         {
             let visible: Option<(String,)> = sqlx::query_as(
-                "SELECT id FROM participants WHERE gathering_id = ? AND user_id = ? LIMIT 1",
+                "SELECT id FROM participants WHERE gathering_id = $1 AND user_id = $2 LIMIT 1",
             )
             .bind(gathering_id.to_string())
             .bind(user_id.to_string())

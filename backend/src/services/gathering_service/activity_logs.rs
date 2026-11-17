@@ -26,7 +26,7 @@ pub async fn list_activity_logs(pool: &DbPool, gathering_id: Uuid) -> AppResult<
         FROM activity_logs a
         LEFT JOIN participants p ON p.id = a.actor_id
         LEFT JOIN users u ON u.id = p.user_id
-        WHERE a.gathering_id = ?
+        WHERE a.gathering_id = $1
           AND NOT (
               a.action = 'participant_joined'
               AND (COALESCE(u.role, '') = 'admin' OR p.display_name = 'suite-admin')

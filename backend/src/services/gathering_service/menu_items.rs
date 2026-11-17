@@ -1,4 +1,4 @@
-use sqlx::{Sqlite, Transaction};
+use sqlx::{Postgres, Transaction};
 use uuid::Uuid;
 
 use crate::{
@@ -38,7 +38,7 @@ pub async fn list_menu_items(pool: &DbPool, gathering_id: Uuid) -> AppResult<Vec
         SELECT id, gathering_id, created_by, updated_by, name, category, quantity,
                unit, owner_name, reference_url, note, status, revision, created_at, updated_at
         FROM menu_items
-        WHERE gathering_id = ?
+        WHERE gathering_id = $1
         ORDER BY created_at ASC
         "#,
     )
@@ -72,16 +72,16 @@ pub async fn create_menu_item(
             id, gathering_id, created_by, name, category, quantity, unit,
             owner_name, reference_url, note, status, revision, created_at, updated_at
         )
-        SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?
+        SELECT $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, 1, $12, $13
         FROM gatherings
-        WHERE id = ?
+        WHERE id = $14
           AND status = 'active'
-          AND is_locked = 0
-          AND expires_at > ?
+          AND is_locked = false
+          AND expires_at > $15
           AND EXISTS (
               SELECT 1
               FROM participants
-              WHERE id = ? AND gathering_id = gatherings.id
+              WHERE id = $16 AND gathering_id = gatherings.id
           )
         "#,
     )
@@ -175,29 +175,29 @@ pub async fn update_menu_item(
     let update_result = sqlx::query(
         r#"
         UPDATE menu_items
-        SET updated_by = ?,
-            name = ?,
-            category = ?,
-            quantity = ?,
-            unit = ?,
-            owner_name = ?,
-            reference_url = ?,
-            note = ?,
-            status = ?,
+        SET updated_by = $1,
+            name = $2,
+            category = $3,
+            quantity = $4,
+            unit = $5,
+            owner_name = $6,
+            reference_url = $7,
+            note = $8,
+            status = $9,
             revision = revision + 1,
-            updated_at = ?
-        WHERE id = ?
-          AND revision = ?
+            updated_at = $10
+        WHERE id = $11
+          AND revision = $12
           AND EXISTS (
               SELECT 1
               FROM gatherings
               JOIN participants
                 ON participants.gathering_id = gatherings.id
-               AND participants.id = ?
+               AND participants.id = $13
               WHERE gatherings.id = menu_items.gathering_id
                 AND gatherings.status = 'active'
-                AND gatherings.is_locked = 0
-                AND gatherings.expires_at > ?
+                AND gatherings.is_locked = false
+                AND gatherings.expires_at > $14
           )
         "#,
     )
@@ -264,7 +264,7 @@ pub async fn menu_item_gathering_id(pool: &DbPool, menu_item_id: Uuid) -> AppRes
         r#"
         SELECT gathering_id
         FROM menu_items
-        WHERE id = ?
+        WHERE id = $1
         "#,
     )
     .bind(menu_item_id.to_string())
@@ -277,7 +277,7 @@ pub async fn menu_item_gathering_id(pool: &DbPool, menu_item_id: Uuid) -> AppRes
 }
 
 async fn insert_menu_item_change_logs_tx(
-    transaction: &mut Transaction<'_, Sqlite>,
+    transaction: &mut Transaction<'_, Postgres>,
     gathering_id: Uuid,
     actor_id: Uuid,
     menu_item_id: Uuid,
@@ -422,7 +422,7 @@ async fn insert_menu_item_change_logs_tx(
 }
 
 async fn insert_field_change_log(
-    transaction: &mut Transaction<'_, Sqlite>,
+    transaction: &mut Transaction<'_, Postgres>,
     gathering_id: Uuid,
     actor_id: Uuid,
     menu_item_id: Uuid,
