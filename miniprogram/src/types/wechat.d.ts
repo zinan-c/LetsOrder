@@ -7,6 +7,8 @@ declare const wx: {
       method: string
       header: Record<string, string>
       data?: unknown
+      dataType?: 'json' | 'text'
+      responseType?: 'text' | 'arraybuffer'
     }): Promise<{ statusCode: number; data: unknown }>
   }
 }

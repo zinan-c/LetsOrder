@@ -39,3 +39,24 @@ export async function apiRequest<T>(path: string, method = 'GET', data?: unknown
   }
   return response.data as T
 }
+
+export async function apiBinaryRequest(path: string, method: 'GET' | 'POST', data?: ArrayBuffer, contentType?: string): Promise<ArrayBuffer> {
+  if (cloudConfig.env.startsWith('REPLACE_') || cloudConfig.service.startsWith('REPLACE_')) {
+    throw new Error('请先配置 CloudBase 环境 ID 和云托管服务名')
+  }
+  initCloud()
+  const token = getToken()
+  const response = await wx.cloud.callContainer({
+    config: { env: cloudConfig.env }, path, method,
+    responseType: 'arraybuffer', dataType: 'text',
+    header: {
+      'X-WX-SERVICE': cloudConfig.service,
+      ...(contentType ? { 'Content-Type': contentType } : {}),
+      ...(token ? { Authorization: `Bearer ${token}` } : {})
+    },
+    ...(data ? { data } : {})
+  })
+  if (response.statusCode === 401) clearSession()
+  if (response.statusCode < 200 || response.statusCode >= 300) throw new ApiError(response.statusCode, response.data)
+  return response.data as ArrayBuffer
+}

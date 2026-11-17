@@ -65,6 +65,7 @@ export default function GatheringPage() {
     {gathering && <Text className='muted'>{editable ? '菜单编辑中' : '菜单已锁定'} · {items.length} 道菜</Text>}
     {error && <Notice message={error} />}
     {gathering && <View className='actions'>
+      <Button size='mini' onClick={() => void goTo(`/packages/review/index?inviteCode=${encodeURIComponent(code)}`)}>评分与照片</Button>
       {(participant?.role === 'host' || getUser()?.role === 'admin') && <Button size='mini' onClick={() => void goTo(`/packages/admin/index?inviteCode=${encodeURIComponent(code)}`)}>聚餐管理</Button>}
     </View>}
     {editable && participant && editing === undefined && <Button className='button' onClick={() => setEditing(null)}>添加菜品</Button>}
