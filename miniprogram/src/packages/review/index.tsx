@@ -82,7 +82,7 @@ export default function ReviewPage() {
         return <View className='card' key={item.id}>
           <Text className='dish-name'>{item.name}</Text>
           <Text className='muted'>{summary?.rating_count || 0} 人评分 · 平均 {summary?.average_rating?.toFixed(1) || '—'} 分</Text>
-          {participant && <View className='rating-row'>{[1, 2, 3, 4, 5].map(score =>
+          {gathering?.status === 'locked' && participant && <View className='rating-row'>{[1, 2, 3, 4, 5].map(score =>
             <Button key={score} size='mini' disabled={busy} type={summary?.my_rating === score ? 'primary' : 'default'} onClick={() => void rate(item, score)}>{score}</Button>
           )}</View>}
         </View>

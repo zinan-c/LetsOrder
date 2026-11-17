@@ -27,7 +27,7 @@ export default function HomePage() {
     <Button className='button' onClick={() => void goTo(joinUrl())}>输入邀请码加入</Button>
     {!user && <Button onClick={() => void goTo(loginUrl())}>登录或注册</Button>}
     {user?.role === 'admin' && <Button onClick={() => void goTo('/packages/admin/create')}>创建聚餐</Button>}
-    {user && <Button size='mini' onClick={() => { void logout().finally(() => { clearSession(); setUser(null); setItems([]) }) }}>退出登录</Button>}
+    {user && <Button size='mini' onClick={() => { void logout().catch(() => {}).finally(() => { clearSession(); setUser(null); setItems([]) }) }}>退出登录</Button>}
     {error && <Notice message={error} />}
     {items.map(item => <View className='card' key={item.id} onClick={() => void goTo(gatheringUrl(item.invite_code))}>
       <Text className='title'>{item.title}</Text><Text className='muted'>{item.item_count} 道菜 · {item.participant_count} 人参与</Text>
