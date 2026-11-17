@@ -29,5 +29,6 @@ WORKING_LOG.md
 
 # Editor and OS files
 .DS_Store
+__pycache__/
 .idea/
 .vscode/

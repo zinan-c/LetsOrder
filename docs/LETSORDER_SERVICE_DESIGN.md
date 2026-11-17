@@ -1,5 +1,7 @@
 # LetsOrder Service Design
 
+> Historical SQLite-era design. For the current PostgreSQL and CloudBase deployment, use [M2 deployment](M2_DEPLOYMENT.md) and the source code.
+
 Document version: 1.0
 
 Last updated: 2026-07-25

@@ -20,7 +20,7 @@ LetsOrder is a lightweight family gathering menu collaboration system. A host cr
 - Language: Rust
 - Web framework: Axum
 - Async runtime: Tokio
-- Database: SQLite for MVP
+- Database: PostgreSQL (CloudBase deployment)
 - Database access: SQLx
 - Serialization: Serde
 - API style: REST for commands and queries, WebSocket for live refresh events
@@ -36,8 +36,7 @@ LetsOrder is a lightweight family gathering menu collaboration system. A host cr
 
 ### Storage
 
-- MVP photo storage: local filesystem
-- Later photo storage: S3-compatible object storage, Cloudflare R2, or similar
+- Photo storage: private object storage mounted at `/app/resources/uploads` in CloudBase
 
 ### Local Toolchain Check
 
@@ -426,7 +425,7 @@ Default local URLs:
 - Health check: `http://localhost:8080/health`
 - Manual active gathering entry: `http://localhost:5173/join`
 
-The script installs frontend dependencies when `frontend/node_modules` is missing. For SQLite development databases, it clears the database file before each startup so migrations rebuild a clean local state. Press `Ctrl+C` to stop both servers.
+The script installs frontend dependencies when `frontend/node_modules` is missing. PostgreSQL data persists between starts. Press `Ctrl+C` to stop both servers. Start a local PostgreSQL service first, or set `DATABASE_URL` to an existing database.
 
 Before starting, the script checks the configured backend and frontend ports and stops stale LetsOrder processes that are still listening there. This avoids accidentally talking to an older backend after code changes.
 
@@ -455,7 +454,7 @@ This stops any stale process already listening on the backend port before starti
 Optional overrides:
 
 ```bash
-PORT=18080 DATABASE_URL="sqlite:///tmp/letsorder.db?mode=rwc" ./scripts/backend.sh
+PORT=18080 DATABASE_URL="postgres://user:password@127.0.0.1:5432/letsorder" ./scripts/backend.sh
 ```
 
 ### Start Frontend Only
