@@ -14,8 +14,7 @@ use tower::ServiceExt;
 use uuid::Uuid;
 
 async fn test_app() -> (Router, broadcast::Receiver<RealtimeEvent>) {
-    let database_path = format!("/tmp/letsorder-active-list-{}.db", Uuid::new_v4());
-    let pool = db::connect(&format!("sqlite://{database_path}?mode=rwc"))
+    let pool = db::connect_test_database()
         .await
         .expect("test database should connect");
     auth_service::reconcile_system_admin_credential(&pool, "Admin_1234")

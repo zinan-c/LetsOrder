@@ -259,6 +259,10 @@ async fn persist_photo(
 ) -> AppResult<()> {
     inject_photo_persistence_failure(failure_stage, PhotoPersistenceStage::Begin)?;
     let mut transaction = pool.begin().await?;
+    sqlx::query("SELECT id FROM gatherings WHERE id = $1 FOR UPDATE")
+        .bind(metadata.gathering_id.to_string())
+        .fetch_one(&mut *transaction)
+        .await?;
 
     inject_photo_persistence_failure(failure_stage, PhotoPersistenceStage::PhotoInsert)?;
     let result = sqlx::query(
@@ -530,8 +534,7 @@ mod tests {
 
     #[tokio::test]
     async fn database_failures_at_every_stage_remove_the_new_upload() {
-        let database_path = format!("/tmp/letsorder-photo-test-{}.db", Uuid::new_v4());
-        let pool = db::connect(&format!("sqlite://{database_path}?mode=rwc"))
+        let pool = db::connect_test_database()
             .await
             .expect("test database should connect");
         let gathering_id = Uuid::new_v4();
@@ -623,8 +626,7 @@ mod tests {
 
     #[tokio::test]
     async fn photo_waiting_on_reopen_rechecks_the_locked_phase_and_removes_staging() {
-        let database_path = format!("/tmp/letsorder-photo-race-test-{}.db", Uuid::new_v4());
-        let pool = db::connect(&format!("sqlite://{database_path}?mode=rwc"))
+        let pool = db::connect_test_database()
             .await
             .expect("test database should connect");
         let gathering_id = Uuid::new_v4();
@@ -715,7 +717,7 @@ mod tests {
         let result = persistence_task
             .await
             .expect("photo persistence task should complete");
-        assert!(matches!(result, Err(AppError::Forbidden)));
+        assert!(matches!(result, Err(AppError::Forbidden)), "{result:?}");
         assert!(!staging_path.exists());
         assert!(!final_path.exists());
 
@@ -737,8 +739,7 @@ mod tests {
 
     #[tokio::test]
     async fn photo_metadata_changes_roll_back_when_activity_logging_fails() {
-        let database_path = format!("/tmp/letsorder-photo-atomic-test-{}.db", Uuid::new_v4());
-        let pool = db::connect(&format!("sqlite://{database_path}?mode=rwc"))
+        let pool = db::connect_test_database()
             .await
             .expect("test database should connect");
         let gathering_id = Uuid::new_v4();
@@ -808,12 +809,8 @@ mod tests {
 
         sqlx::query(
             r#"
-            CREATE TRIGGER fail_photo_activity
-            BEFORE INSERT ON activity_logs
-            WHEN NEW.action IN ('photo_caption_updated', 'photo_deleted')
-            BEGIN
-                SELECT RAISE(FAIL, 'injected activity failure');
-            END
+            ALTER TABLE activity_logs
+            ADD CONSTRAINT fail_photo_activity CHECK (action NOT IN ('photo_caption_updated', 'photo_deleted'))
             "#,
         )
         .execute(&pool)
@@ -846,8 +843,7 @@ mod tests {
 
     #[tokio::test]
     async fn deleted_photo_files_are_removed_before_tombstones_are_purged() {
-        let database_path = format!("/tmp/letsorder-photo-cleanup-test-{}.db", Uuid::new_v4());
-        let pool = db::connect(&format!("sqlite://{database_path}?mode=rwc"))
+        let pool = db::connect_test_database()
             .await
             .expect("test database should connect");
         let gathering_id = Uuid::new_v4();

@@ -529,7 +529,10 @@ pub async fn ensure_participant_for_user(
 }
 
 fn is_retryable_postgres_transaction(error: &sqlx::Error) -> bool {
-    error.as_database_error().and_then(|db| db.code()).is_some_and(|code| code == "40001" || code == "40P01")
+    error
+        .as_database_error()
+        .and_then(|db| db.code())
+        .is_some_and(|code| code == "40001" || code == "40P01")
 }
 
 async fn ensure_participant_for_user_tx(
@@ -888,8 +891,6 @@ fn parse_uuid(value: &str) -> AppResult<Uuid> {
 
 #[cfg(test)]
 mod tests {
-    use uuid::Uuid;
-
     use crate::{
         db,
         models::{LoginRequest, RegisterRequest, UpdateAccountRequest, UpdateMemberRequest},
@@ -901,8 +902,7 @@ mod tests {
     };
 
     async fn test_pool() -> db::DbPool {
-        let database_path = format!("/tmp/letsorder-auth-password-{}.db", Uuid::new_v4());
-        let pool = db::connect(&format!("sqlite://{database_path}?mode=rwc"))
+        let pool = db::connect_test_database()
             .await
             .expect("test database should connect");
         reconcile_system_admin_credential(&pool, "Admin_1234")

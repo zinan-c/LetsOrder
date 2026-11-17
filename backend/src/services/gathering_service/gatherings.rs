@@ -629,8 +629,7 @@ mod tests {
 
     #[tokio::test]
     async fn create_retries_after_invite_code_unique_conflict() {
-        let database_path = format!("/tmp/letsorder-gathering-invite-code-{}.db", Uuid::new_v4());
-        let pool = db::connect(&format!("sqlite://{database_path}?mode=rwc"))
+        let pool = db::connect_test_database()
             .await
             .expect("test database should connect");
         insert_invite_code(&pool, "same-title").await;
@@ -648,11 +647,7 @@ mod tests {
 
     #[tokio::test]
     async fn concurrent_creates_use_distinct_invite_codes() {
-        let database_path = format!(
-            "/tmp/letsorder-gathering-concurrent-invite-{}.db",
-            Uuid::new_v4()
-        );
-        let pool = db::connect(&format!("sqlite://{database_path}?mode=rwc"))
+        let pool = db::connect_test_database()
             .await
             .expect("test database should connect");
 
@@ -681,8 +676,7 @@ mod tests {
 
     #[tokio::test]
     async fn archive_rolls_back_when_activity_log_fails() {
-        let database_path = format!("/tmp/letsorder-gathering-archive-tx-{}.db", Uuid::new_v4());
-        let pool = db::connect(&format!("sqlite://{database_path}?mode=rwc"))
+        let pool = db::connect_test_database()
             .await
             .expect("test database should connect");
         let gathering_id = Uuid::new_v4();
@@ -697,12 +691,8 @@ mod tests {
 
         sqlx::query(
             r#"
-            CREATE TRIGGER fail_archive_activity
-            BEFORE INSERT ON activity_logs
-            WHEN NEW.action = 'gathering_archived'
-            BEGIN
-                SELECT RAISE(ABORT, 'injected activity log failure');
-            END
+            ALTER TABLE activity_logs
+            ADD CONSTRAINT fail_archive_activity CHECK (action <> 'gathering_archived')
             "#,
         )
         .execute(&pool)
@@ -731,8 +721,7 @@ mod tests {
 
     #[tokio::test]
     async fn deadline_update_rolls_back_when_activity_log_fails() {
-        let database_path = format!("/tmp/letsorder-gathering-deadline-tx-{}.db", Uuid::new_v4());
-        let pool = db::connect(&format!("sqlite://{database_path}?mode=rwc"))
+        let pool = db::connect_test_database()
             .await
             .expect("test database should connect");
         let gathering_id = Uuid::new_v4();
@@ -741,12 +730,8 @@ mod tests {
 
         sqlx::query(
             r#"
-            CREATE TRIGGER fail_deadline_activity
-            BEFORE INSERT ON activity_logs
-            WHEN NEW.action = 'gathering_deadline_updated'
-            BEGIN
-                SELECT RAISE(ABORT, 'injected activity log failure');
-            END
+            ALTER TABLE activity_logs
+            ADD CONSTRAINT fail_deadline_activity CHECK (action <> 'gathering_deadline_updated')
             "#,
         )
         .execute(&pool)

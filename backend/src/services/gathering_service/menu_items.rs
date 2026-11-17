@@ -62,8 +62,12 @@ pub async fn create_menu_item(
     let status = payload.status.unwrap_or_else(|| "planned".to_string());
     validate_menu_status(&status)?;
 
-    let now = chrono::Utc::now();
     let mut transaction = pool.begin().await?;
+    sqlx::query("SELECT id FROM gatherings WHERE id = $1 FOR UPDATE")
+        .bind(gathering_id.to_string())
+        .fetch_one(&mut *transaction)
+        .await?;
+    let now = chrono::Utc::now();
     let menu_item_id = Uuid::new_v4();
 
     let insert_result = sqlx::query(
@@ -169,8 +173,12 @@ pub async fn update_menu_item(
         .or_else(|| current.note.clone())
         .map(|value| value.trim().to_string());
 
-    let now = chrono::Utc::now();
     let mut transaction = pool.begin().await?;
+    sqlx::query("SELECT id FROM gatherings WHERE id = $1 FOR UPDATE")
+        .bind(gathering_id.to_string())
+        .fetch_one(&mut *transaction)
+        .await?;
+    let now = chrono::Utc::now();
 
     let update_result = sqlx::query(
         r#"

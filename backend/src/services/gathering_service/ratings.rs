@@ -74,6 +74,10 @@ pub async fn rate_menu_item(
         .map_err(|error| AppError::Validation(format!("invalid uuid: {error}")))?;
     let now = Utc::now();
     let mut transaction = pool.begin().await?;
+    sqlx::query("SELECT id FROM gatherings WHERE id = $1 FOR UPDATE")
+        .bind(gathering_id.to_string())
+        .fetch_one(&mut *transaction)
+        .await?;
     let result = sqlx::query(
         r#"
         INSERT INTO menu_item_ratings (
@@ -145,11 +149,7 @@ mod tests {
 
     #[tokio::test]
     async fn rating_summaries_follow_gathering_lifecycle_visibility() {
-        let database_path = format!(
-            "/tmp/letsorder-rating-visibility-test-{}.db",
-            Uuid::new_v4()
-        );
-        let pool = db::connect(&format!("sqlite://{database_path}?mode=rwc"))
+        let pool = db::connect_test_database()
             .await
             .expect("test database should connect");
         let gathering_id = Uuid::new_v4();
@@ -279,8 +279,7 @@ mod tests {
 
     #[tokio::test]
     async fn rating_waiting_on_reopen_rechecks_the_locked_phase() {
-        let database_path = format!("/tmp/letsorder-rating-race-test-{}.db", Uuid::new_v4());
-        let pool = db::connect(&format!("sqlite://{database_path}?mode=rwc"))
+        let pool = db::connect_test_database()
             .await
             .expect("test database should connect");
         let gathering_id = Uuid::new_v4();
@@ -364,7 +363,7 @@ mod tests {
             .await
             .expect("reopen should commit");
         let result = rating_task.await.expect("rating task should complete");
-        assert!(matches!(result, Err(AppError::Forbidden)));
+        assert!(matches!(result, Err(AppError::Forbidden)), "{result:?}");
 
         let rating_count: (i64,) =
             sqlx::query_as("SELECT COUNT(*) FROM menu_item_ratings WHERE menu_item_id = $1")

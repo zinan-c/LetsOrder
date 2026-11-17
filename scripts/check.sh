@@ -9,4 +9,7 @@ echo "Checking Rust backend..."
 echo "Checking React frontend..."
 (cd "$ROOT_DIR/frontend" && npm run lint && npm run build && npm run e2e)
 
+echo "Checking Taro mini program..."
+(cd "$ROOT_DIR/miniprogram" && npm run typecheck && npm run build:weapp)
+
 echo "All checks passed."

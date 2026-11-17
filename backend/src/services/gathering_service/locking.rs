@@ -182,8 +182,7 @@ mod tests {
 
     #[tokio::test]
     async fn stale_background_candidate_does_not_override_a_deadline_extension() {
-        let database_path = format!("/tmp/letsorder-locking-test-{}.db", Uuid::new_v4());
-        let pool = db::connect(&format!("sqlite://{database_path}?mode=rwc"))
+        let pool = db::connect_test_database()
             .await
             .expect("test database should connect");
         let gathering_id = Uuid::new_v4();
@@ -244,8 +243,7 @@ mod tests {
 
     #[tokio::test]
     async fn stale_request_expiry_does_not_override_a_deadline_extension() {
-        let database_path = format!("/tmp/letsorder-request-locking-test-{}.db", Uuid::new_v4());
-        let pool = db::connect(&format!("sqlite://{database_path}?mode=rwc"))
+        let pool = db::connect_test_database()
             .await
             .expect("test database should connect");
         let gathering_id = Uuid::new_v4();

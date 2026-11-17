@@ -11,12 +11,9 @@ use serde_json::{Value, json};
 use tokio::sync::broadcast;
 use tower::ServiceExt;
 use tower_http::cors::CorsLayer;
-use uuid::Uuid;
 
 async fn test_app() -> (Router, db::DbPool) {
-    let database_path = format!("/tmp/letsorder-test-{}.db", Uuid::new_v4());
-    let database_url = format!("sqlite://{database_path}?mode=rwc");
-    let pool = db::connect(&database_url)
+    let pool = db::connect_test_database()
         .await
         .expect("test database should connect");
     auth_service::reconcile_system_admin_credential(&pool, "Admin_1234")
@@ -792,8 +789,8 @@ Content-Type: image/png\r\n\r\n"
     .await;
     assert_eq!(delete_status, StatusCode::OK);
 
-    sqlx::query("UPDATE auth_sessions SET expires_at = ? WHERE token = ?")
-        .bind("2000-01-01T00:00:00Z")
+    sqlx::query("UPDATE auth_sessions SET expires_at = $1 WHERE token = $2")
+        .bind(chrono::DateTime::parse_from_rfc3339("2000-01-01T00:00:00Z").unwrap())
         .bind(user_token)
         .execute(&pool)
         .await
@@ -927,12 +924,12 @@ async fn scheduled_locking_only_locks_oldest_unlocked_gatherings() {
     assert_eq!(locked.len(), 10);
 
     let locked_count: (i64,) =
-        sqlx::query_as("SELECT COUNT(*) FROM gatherings WHERE is_locked = 1")
+        sqlx::query_as("SELECT COUNT(*) FROM gatherings WHERE is_locked = true")
             .fetch_one(&pool)
             .await
             .expect("locked count should query");
     let unlocked_count: (i64,) =
-        sqlx::query_as("SELECT COUNT(*) FROM gatherings WHERE is_locked = 0")
+        sqlx::query_as("SELECT COUNT(*) FROM gatherings WHERE is_locked = false")
             .fetch_one(&pool)
             .await
             .expect("unlocked count should query");
@@ -943,9 +940,7 @@ async fn scheduled_locking_only_locks_oldest_unlocked_gatherings() {
 
 #[tokio::test]
 async fn request_triggered_expiry_logs_and_broadcasts_the_lock_once() {
-    let database_path = format!("/tmp/letsorder-request-expiry-test-{}.db", Uuid::new_v4());
-    let database_url = format!("sqlite://{database_path}?mode=rwc");
-    let pool = db::connect(&database_url)
+    let pool = db::connect_test_database()
         .await
         .expect("test database should connect");
     auth_service::reconcile_system_admin_credential(&pool, "Admin_1234")
@@ -1008,7 +1003,7 @@ async fn request_triggered_expiry_logs_and_broadcasts_the_lock_once() {
     ));
 
     let activity_count: (i64,) = sqlx::query_as(
-        "SELECT COUNT(*) FROM activity_logs WHERE gathering_id = ? AND action = 'gathering_auto_locked'",
+        "SELECT COUNT(*) FROM activity_logs WHERE gathering_id = $1 AND action = 'gathering_auto_locked'",
     )
     .bind(gathering_id)
     .fetch_one(&pool)
@@ -1054,7 +1049,7 @@ async fn host_claim_is_single_use_and_bound_to_authenticated_user() {
     );
 
     let participants: Vec<(String, Option<String>, String)> = sqlx::query_as(
-        "SELECT id, user_id, role FROM participants WHERE gathering_id = ? ORDER BY created_at",
+        "SELECT id, user_id, role FROM participants WHERE gathering_id = $1 ORDER BY created_at",
     )
     .bind(gathering_id)
     .fetch_all(&pool)
@@ -1079,7 +1074,7 @@ async fn host_claim_is_single_use_and_bound_to_authenticated_user() {
     );
 
     let gathering_created_actor: (Option<String>,) = sqlx::query_as(
-        "SELECT actor_id FROM activity_logs WHERE gathering_id = ? AND action = 'gathering_created'",
+        "SELECT actor_id FROM activity_logs WHERE gathering_id = $1 AND action = 'gathering_created'",
     )
     .bind(gathering_id)
     .fetch_one(&pool)
@@ -1091,7 +1086,7 @@ async fn host_claim_is_single_use_and_bound_to_authenticated_user() {
     );
 
     let host_claim_count: (i64,) = sqlx::query_as(
-        "SELECT COUNT(*) FROM activity_logs WHERE gathering_id = ? AND action = 'host_claimed'",
+        "SELECT COUNT(*) FROM activity_logs WHERE gathering_id = $1 AND action = 'host_claimed'",
     )
     .bind(gathering_id)
     .fetch_one(&pool)
@@ -1290,10 +1285,10 @@ async fn expired_websocket_ticket_is_rejected_and_cleaned_up() {
     let (app, pool) = test_app().await;
     let admin_token = login_admin(&app).await;
     let ticket = "expired-test-ticket";
-    sqlx::query("INSERT INTO websocket_tickets (ticket, user_id, expires_at) VALUES (?, ?, ?)")
+    sqlx::query("INSERT INTO websocket_tickets (ticket, user_id, expires_at) VALUES ($1, $2, $3)")
         .bind(ticket)
         .bind("00000000-0000-0000-0000-000000000001")
-        .bind("2000-01-01T00:00:00Z")
+        .bind(chrono::DateTime::parse_from_rfc3339("2000-01-01T00:00:00Z").unwrap())
         .execute(&pool)
         .await
         .expect("expired ticket should insert");
@@ -1310,7 +1305,7 @@ async fn expired_websocket_ticket_is_rejected_and_cleaned_up() {
         1
     );
     let remaining_tickets: (i64,) =
-        sqlx::query_as("SELECT COUNT(*) FROM websocket_tickets WHERE ticket = ?")
+        sqlx::query_as("SELECT COUNT(*) FROM websocket_tickets WHERE ticket = $1")
             .bind(ticket)
             .fetch_one(&pool)
             .await
@@ -1336,7 +1331,7 @@ async fn legacy_password_hash_is_upgraded_after_successful_login() {
     let username = user["user"]["username"].as_str().expect("username");
     let password = "legacy-password";
     let legacy_hash = legacy_hash(password);
-    sqlx::query("UPDATE users SET password_hash = ? WHERE id = ?")
+    sqlx::query("UPDATE users SET password_hash = $1 WHERE id = $2")
         .bind(legacy_hash)
         .bind(user_id)
         .execute(&pool)
@@ -1353,7 +1348,7 @@ async fn legacy_password_hash_is_upgraded_after_successful_login() {
     .await;
     assert_eq!(login_status, StatusCode::OK);
 
-    let (stored_hash,): (String,) = sqlx::query_as("SELECT password_hash FROM users WHERE id = ?")
+    let (stored_hash,): (String,) = sqlx::query_as("SELECT password_hash FROM users WHERE id = $1")
         .bind(user_id)
         .fetch_one(&pool)
         .await
@@ -1640,9 +1635,7 @@ async fn concurrent_registrations_allocate_distinct_usernames() {
 
 #[tokio::test]
 async fn administrator_password_rotation_rejects_the_previous_secret_immediately() {
-    let database_path = format!("/tmp/letsorder-admin-rotation-test-{}.db", Uuid::new_v4());
-    let database_url = format!("sqlite://{database_path}?mode=rwc");
-    let pool = db::connect(&database_url)
+    let pool = db::connect_test_database()
         .await
         .expect("test database should connect");
     let old_password = "Old_Admin_Password_123";
@@ -1728,7 +1721,7 @@ async fn menu_create_waiting_on_a_lock_rechecks_the_gathering_state() {
 
     let mut lock_transaction = pool.begin().await.expect("lock transaction should begin");
     sqlx::query(
-        "UPDATE gatherings SET status = 'locked', is_locked = 1, locked_at = CURRENT_TIMESTAMP WHERE id = ?",
+        "UPDATE gatherings SET status = 'locked', is_locked = true, locked_at = CURRENT_TIMESTAMP WHERE id = $1",
     )
     .bind(gathering_id)
     .execute(&mut *lock_transaction)
@@ -1761,7 +1754,7 @@ async fn menu_create_waiting_on_a_lock_rechecks_the_gathering_state() {
     assert_eq!(status, StatusCode::FORBIDDEN);
 
     let item_count: (i64,) =
-        sqlx::query_as("SELECT COUNT(*) FROM menu_items WHERE gathering_id = ?")
+        sqlx::query_as("SELECT COUNT(*) FROM menu_items WHERE gathering_id = $1")
             .bind(gathering_id)
             .fetch_one(&pool)
             .await
@@ -1807,7 +1800,7 @@ async fn menu_update_waiting_on_a_lock_rechecks_the_gathering_state() {
 
     let mut lock_transaction = pool.begin().await.expect("lock transaction should begin");
     sqlx::query(
-        "UPDATE gatherings SET status = 'locked', is_locked = 1, locked_at = CURRENT_TIMESTAMP WHERE id = ?",
+        "UPDATE gatherings SET status = 'locked', is_locked = true, locked_at = CURRENT_TIMESTAMP WHERE id = $1",
     )
     .bind(gathering_id)
     .execute(&mut *lock_transaction)
@@ -1839,7 +1832,7 @@ async fn menu_update_waiting_on_a_lock_rechecks_the_gathering_state() {
     let (status, _) = update_task.await.expect("update task should complete");
     assert_eq!(status, StatusCode::FORBIDDEN);
 
-    let item: (String, i64) = sqlx::query_as("SELECT name, revision FROM menu_items WHERE id = ?")
+    let item: (String, i64) = sqlx::query_as("SELECT name, revision FROM menu_items WHERE id = $1")
         .bind(&menu_item_id)
         .fetch_one(&pool)
         .await
