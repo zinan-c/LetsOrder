@@ -1,13 +1,6 @@
 import type { Participant } from './gathering';
-
-export interface User {
-  id: string;
-  username: string;
-  display_name: string;
-  role: 'admin' | 'user';
-  created_at: string;
-  updated_at: string;
-}
+import type { User } from '../../../shared/contracts';
+export type { User } from '../../../shared/contracts';
 
 export interface AuthResponse {
   user: User;
