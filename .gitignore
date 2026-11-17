@@ -8,6 +8,7 @@
 /frontend/dist/
 /miniprogram/node_modules/
 /miniprogram/dist/
+/miniprogram/.swc/
 /frontend/.vite/
 /frontend/test-results/
 /frontend/playwright-report/
