@@ -6,3 +6,6 @@ page { background: #f7f7f4; color: #242424; font-size: 30rpx; }
 .field { background: #f2f2f2; padding: 18rpx; margin: 20rpx 0; border-radius: 12rpx; }
 .error { color: #b42318; margin: 16rpx 0; display: block; }
 .button { background: #176b4d; color: white; margin: 20rpx 0; }
+.actions, .rating-row { display: flex; flex-wrap: wrap; gap: 12rpx; margin: 20rpx 0; }
+.dish-name { display: block; font-size: 34rpx; font-weight: 600; }
+.review-photo { display: block; width: 100%; height: 400rpx; }

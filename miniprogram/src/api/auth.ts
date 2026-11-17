@@ -6,3 +6,4 @@ export const login = (username: string, password: string) =>
 export const register = (displayName: string, inviteCode?: string) =>
   apiRequest<AuthResponse>('/api/auth/register', 'POST', { display_name: displayName, invite_code: inviteCode })
 export const getMe = () => apiRequest<{ user: User }>('/api/auth/me')
+export const logout = () => apiRequest<void>('/api/auth/logout', 'POST')
