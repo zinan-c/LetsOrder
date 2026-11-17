@@ -77,9 +77,7 @@ pub async fn serve_photo_resource(
         .map_err(|error| AppError::Validation(format!("invalid gathering id: {error}")))?;
     require_gathering_access(&state, &headers, gathering_id).await?;
 
-    let file_path = FilePath::new(&super::resource_dir())
-        .join("uploads")
-        .join(&filename);
+    let file_path = crate::storage::upload_dir().join(&filename);
     let bytes = tokio::fs::read(file_path)
         .await
         .map_err(|_| AppError::NotFound)?;

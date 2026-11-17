@@ -156,6 +156,7 @@ pub fn router(pool: DbPool, realtime_tx: broadcast::Sender<RealtimeEvent>) -> Ro
 
     Router::new()
         .route("/health", get(health::health_check))
+        .route("/ready", get(health::readiness_check))
         .route("/api/ws", get(realtime::websocket))
         .route(
             "/resources/uploads/{filename}",

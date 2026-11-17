@@ -127,8 +127,7 @@ pub async fn upload_photo(
     let now = Utc::now();
     let photo_id = Uuid::new_v4();
     let stored_file_name = format!("{}.{}", photo_id.simple(), extension);
-    let resource_dir = resource_dir();
-    let upload_dir = Path::new(&resource_dir).join("uploads");
+    let upload_dir = crate::storage::upload_dir();
     let staging_dir = upload_dir.join(".staging");
     tokio::fs::create_dir_all(&staging_dir)
         .await

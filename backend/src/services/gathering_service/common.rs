@@ -265,7 +265,7 @@ pub(super) fn is_invite_code_conflict(error: &sqlx::Error) -> bool {
     };
 
     database_error.is_unique_violation()
-        && database_error.message().contains("gatherings.invite_code")
+        && database_error.constraint() == Some("gatherings_invite_code_key")
 }
 
 fn slugify_title(title: &str) -> String {

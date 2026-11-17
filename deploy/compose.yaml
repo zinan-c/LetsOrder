@@ -1,4 +1,19 @@
 services:
+  backend:
+    build:
+      context: ..
+      dockerfile: backend/Dockerfile
+    environment:
+      DATABASE_URL: postgres://letsorder:local-only-password@postgres:5432/letsorder
+      LETSORDER_ADMIN_PASSWORD: ${LETSORDER_ADMIN_PASSWORD:?set LETSORDER_ADMIN_PASSWORD}
+      LETSORDER_ALLOWED_ORIGINS: http://localhost:5173,http://127.0.0.1:5173
+    ports:
+      - "127.0.0.1:18080:8080"
+    volumes:
+      - ../backend/resources/uploads:/app/resources/uploads
+    depends_on:
+      postgres:
+        condition: service_healthy
   postgres:
     image: postgres:17
     environment:

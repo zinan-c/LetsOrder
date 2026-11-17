@@ -2,7 +2,7 @@ use std::net::SocketAddr;
 
 use anyhow::Context;
 use axum::http::{HeaderValue, Method, header};
-use letsorder_backend::{config, db, routes, services};
+use letsorder_backend::{config, db, routes, services, storage};
 use tokio::{net::TcpListener, sync::broadcast, time};
 use tower_http::{cors::CorsLayer, trace::TraceLayer};
 use tracing_subscriber::{layer::SubscriberExt, util::SubscriberInitExt};
@@ -18,6 +18,7 @@ async fn main() -> anyhow::Result<()> {
         .init();
 
     let config = config::Config::from_env()?;
+    storage::validate_upload_storage().await?;
     let pool = db::connect(&config.database_url).await?;
     services::auth_service::reconcile_system_admin_credential(&pool, &config.admin_password)
         .await?;
