@@ -15,11 +15,18 @@ use crate::{
     storage,
 };
 
-use super::{cloudbase_gatherings::decode, cloudbase_rpc::CloudbaseRpc};
+use super::{
+    cloudbase_gatherings::{decode, sync_expired_by_id},
+    cloudbase_rpc::CloudbaseRpc,
+};
 
 const FILE_PREFIX: &str = "/resources/uploads/";
 
 pub async fn list(rpc: &CloudbaseRpc, token: &str, gathering_id: Uuid) -> AppResult<Vec<Photo>> {
+    sync_expired_by_id(rpc, token, gathering_id).await?;
+    if let Err(error) = cleanup_deleted(rpc, 20).await {
+        tracing::warn!(%error, "deferred photo cleanup failed");
+    }
     let value: Value = rpc
         .call(
             "letsorder_photo_list",

@@ -95,6 +95,7 @@ pub async fn list(
     token: &str,
     active_only: bool,
 ) -> AppResult<Vec<GatheringListItem>> {
+    super::cloudbase_review::lock_expired(rpc, 100).await?;
     let result: Value = rpc
         .call(
             "letsorder_gathering_list",
@@ -107,8 +108,32 @@ pub async fn list(
 pub async fn get(rpc: &CloudbaseRpc, token: &str, invite_code: &str) -> AppResult<Gathering> {
     let result: Value = rpc
         .call(
-            "letsorder_gathering_get",
-            &json!({ "p_token": token, "p_invite_code": invite_code }),
+            "letsorder_gathering_sync_expired",
+            &json!({
+                "p_token": token,
+                "p_identifier": invite_code,
+                "p_by_id": false,
+                "p_log_id": Uuid::new_v4(),
+            }),
+        )
+        .await?;
+    decode(result)
+}
+
+pub async fn sync_expired_by_id(
+    rpc: &CloudbaseRpc,
+    token: &str,
+    gathering_id: Uuid,
+) -> AppResult<Gathering> {
+    let result: Value = rpc
+        .call(
+            "letsorder_gathering_sync_expired",
+            &json!({
+                "p_token": token,
+                "p_identifier": gathering_id,
+                "p_by_id": true,
+                "p_log_id": Uuid::new_v4(),
+            }),
         )
         .await?;
     decode(result)
@@ -132,5 +157,7 @@ pub async fn join(rpc: &CloudbaseRpc, token: &str, invite_code: &str) -> AppResu
             }),
         )
         .await?;
-    decode(result)
+    let mut joined: JoinResult = decode(result)?;
+    joined.gathering = sync_expired_by_id(rpc, token, joined.gathering.id).await?;
+    Ok(joined)
 }

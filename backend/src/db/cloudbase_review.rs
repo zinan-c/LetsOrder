@@ -7,7 +7,10 @@ use crate::{
     models::{ActivityLog, Gathering, MenuItemRatingSummary, Participant},
 };
 
-use super::{cloudbase_gatherings::decode, cloudbase_rpc::CloudbaseRpc};
+use super::{
+    cloudbase_gatherings::{decode, sync_expired_by_id},
+    cloudbase_rpc::CloudbaseRpc,
+};
 
 pub async fn lock(rpc: &CloudbaseRpc, token: &str, gathering_id: Uuid) -> AppResult<Gathering> {
     let value: Value = rpc
@@ -60,6 +63,7 @@ pub async fn ratings(
     token: &str,
     gathering_id: Uuid,
 ) -> AppResult<Vec<MenuItemRatingSummary>> {
+    sync_expired_by_id(rpc, token, gathering_id).await?;
     let value: Value = rpc
         .call(
             "letsorder_rating_list",

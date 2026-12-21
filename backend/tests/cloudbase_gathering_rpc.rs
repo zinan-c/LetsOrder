@@ -364,6 +364,63 @@ async fn expired_gathering_is_locked_once() {
 }
 
 #[tokio::test]
+async fn reading_expired_gathering_locks_it_once() {
+    let pool = db::connect_test_database().await.unwrap();
+    let mut tx = pool.begin().await.unwrap();
+    sqlx::query("SET LOCAL request.jwt.claims = '{\"role\":\"service_role\"}'")
+        .execute(&mut *tx)
+        .await
+        .unwrap();
+    let _: bool = sqlx::query_scalar("SELECT public.letsorder_auth_reconcile_admin($1)")
+        .bind("hash")
+        .fetch_one(&mut *tx)
+        .await
+        .unwrap();
+    let token = Uuid::new_v4().to_string();
+    let _: Value = sqlx::query_scalar("SELECT public.letsorder_auth_create_session($1,$2,$3)")
+        .bind("00000000-0000-0000-0000-000000000001")
+        .bind(&token)
+        .bind(Utc::now() + Duration::hours(1))
+        .fetch_one(&mut *tx)
+        .await
+        .unwrap();
+    let id = Uuid::new_v4().to_string();
+    sqlx::query("INSERT INTO gatherings (id,title,invite_code,status,expires_at) VALUES ($1,'Expired','expired','active',$2)")
+        .bind(&id)
+        .bind(Utc::now() - Duration::minutes(1))
+        .execute(&mut *tx)
+        .await
+        .unwrap();
+    let first: Value =
+        sqlx::query_scalar("SELECT public.letsorder_gathering_sync_expired($1,$2,$3,$4)")
+            .bind(&token)
+            .bind("expired")
+            .bind(false)
+            .bind(Uuid::new_v4().to_string())
+            .fetch_one(&mut *tx)
+            .await
+            .unwrap();
+    assert_eq!(first["status"], "locked");
+    let second: Value =
+        sqlx::query_scalar("SELECT public.letsorder_gathering_sync_expired($1,$2,$3,$4)")
+            .bind(&token)
+            .bind(&id)
+            .bind(true)
+            .bind(Uuid::new_v4().to_string())
+            .fetch_one(&mut *tx)
+            .await
+            .unwrap();
+    assert_eq!(second["status"], "locked");
+    let logs: i64 = sqlx::query_scalar("SELECT count(*) FROM activity_logs WHERE gathering_id=$1")
+        .bind(&id)
+        .fetch_one(&mut *tx)
+        .await
+        .unwrap();
+    assert_eq!(logs, 1);
+    tx.rollback().await.unwrap();
+}
+
+#[tokio::test]
 async fn gathering_creation_requires_admin_and_service_role() {
     let pool = db::connect_test_database().await.unwrap();
     let mut tx = pool.begin().await.unwrap();

@@ -164,6 +164,20 @@ def main():
                        token=guest_token)["gathering"]
     assert archived["status"] == "archived"
 
+    expired = request(base, "POST", "/api/gatherings", {
+        "title": f"Expired Smoke {suffix}",
+        "host_name": "Smoke Host",
+        "expires_at": (dt.datetime.now(dt.timezone.utc) - dt.timedelta(minutes=1)).isoformat(),
+    }, admin_token)["gathering"]
+    expired_invite = urllib.parse.quote(expired["invite_code"], safe="")
+    synced = request(base, "GET", f"/api/gatherings/{expired_invite}",
+                     token=admin_token)["gathering"]
+    assert synced["status"] == "locked"
+    auto_logs = request(base, "GET", f"/api/gatherings/{expired['id']}/activity-logs",
+                        token=admin_token)["activity_logs"]
+    assert sum(log["action"] == "gathering_auto_locked" for log in auto_logs) == 1
+    request(base, "DELETE", f"/api/gatherings/{expired['id']}", token=admin_token)
+
     logged_in = request(base, "POST", "/api/auth/login", {
         "username": guest["user"]["username"],
         "password": guest["generated_password"],

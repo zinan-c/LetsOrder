@@ -453,6 +453,7 @@ mod tests {
         assert_eq!(headers.get("authorization").unwrap(), "Bearer test-key");
         Json(match name.as_str() {
             "letsorder_rpc_probe" => json!({ "status": "ok" }),
+            "letsorder_gathering_lock_expired" => json!(0),
             "letsorder_gathering_list" => json!([]),
             _ => panic!("unexpected RPC call: {name}"),
         })
