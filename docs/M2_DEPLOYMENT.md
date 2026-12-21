@@ -2,7 +2,7 @@
 
 ## What is in the repository
 
-- `backend/Dockerfile` builds the Rust API from the repository root.
+- The root `Dockerfile` builds the Rust API from the repository root for CloudBase. `backend/Dockerfile` supports tools that can select a nested Dockerfile while keeping the root build context.
 - `backend/migrations/` is the PostgreSQL schema. `backend/migrations_sqlite/` retains the old schema only for data export.
 - `backend/src/storage/` checks that a writable persistent photo mount exists before production traffic starts.
 - `deploy/compose.yaml` provides a local PostgreSQL + backend environment. The Web client remains available during migration.
@@ -29,7 +29,7 @@ The importer requires empty business tables and uses one transaction. Copy the o
 
 1. Provision a CloudBase PostgreSQL instance and note its PostgreSQL protocol connection string. The service must be able to reach it.
 2. Create a private CloudBase/COS bucket or private directory. In the cloud hosting service's **存储挂载**, mount it at `/app/resources/uploads` with write access for the container user (UID 10001). Do not enable public object reads; the API already authorizes photo downloads.
-3. Build from repository root with `backend/Dockerfile`, set service port to `8080`, and configure `DATABASE_URL`, `LETSORDER_ADMIN_PASSWORD`, and `LETSORDER_ENV=production`. The admin password must be at least 12 characters and differ from the development default.
+3. Build from repository root `.` with the default root `Dockerfile`, set service port to `8080`, and configure `DATABASE_URL`, `LETSORDER_ADMIN_PASSWORD`, and `LETSORDER_ENV=production`. The admin password must be at least 12 characters and differ from the development default.
 4. Set the service health endpoint to `/ready`. Check logs and call `/health`, `/ready`, registration, invitation join, menu and photo APIs before routing users.
 5. Associate the mini program AppID with this CloudBase environment, then set its environment ID and service name in `miniprogram/src/api/config.ts`. `wx.cloud.callContainer` includes `X-WX-SERVICE` automatically through the client wrapper.
 

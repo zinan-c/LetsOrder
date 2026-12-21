@@ -1,6 +1,6 @@
 # CloudBase 云托管部署入口
 
-从仓库根目录构建，Dockerfile 路径为 `backend/Dockerfile`。服务端口与 `PORT` 保持一致，默认 8080。
+从仓库根目录 `.` 构建，使用根目录的默认 `Dockerfile`；云托管控制台的「目标目录」填 `.`，Dockerfile 名称填 `Dockerfile`。不要将目标目录设为 `backend/`，因为构建需要仓库根目录的 `Cargo.toml` 和 `Cargo.lock`。`backend/Dockerfile` 保留给支持独立指定 Dockerfile 路径且仍使用仓库根目录构建上下文的工具。服务端口与 `PORT` 保持一致，默认 8080。
 
 必填环境变量：`DATABASE_URL`（CloudBase PostgreSQL 连接串）、`LETSORDER_ADMIN_PASSWORD`（至少 12 位）。镜像设置 `LETSORDER_ENV=production`，启动时会检查照片挂载目录可写。
 
