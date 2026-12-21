@@ -744,7 +744,7 @@ async fn unique_username(pool: &DbPool, display_name: &str) -> AppResult<String>
     }
 }
 
-fn slugify_username(display_name: &str) -> String {
+pub(crate) fn slugify_username(display_name: &str) -> String {
     let mut slug = String::new();
     let mut last_dash = false;
 
@@ -769,16 +769,16 @@ fn slugify_username(display_name: &str) -> String {
     }
 }
 
-fn random_password() -> String {
+pub(crate) fn random_password() -> String {
     Uuid::new_v4().simple().to_string()[..12].to_string()
 }
 
-async fn hash_password(password: &str) -> AppResult<String> {
+pub(crate) async fn hash_password(password: &str) -> AppResult<String> {
     let password = password.to_string();
     run_password_operation(move || hash_password_sync(&password)).await
 }
 
-async fn verify_password(password: &str, stored_hash: &str) -> AppResult<bool> {
+pub(crate) async fn verify_password(password: &str, stored_hash: &str) -> AppResult<bool> {
     let password = password.to_string();
     let stored_hash = stored_hash.to_string();
     run_password_operation(move || verify_password_sync(&password, &stored_hash)).await
@@ -872,7 +872,7 @@ fn encode_hex(bytes: &[u8]) -> String {
     output
 }
 
-fn validate_display_name(display_name: &str) -> AppResult<()> {
+pub(crate) fn validate_display_name(display_name: &str) -> AppResult<()> {
     if display_name
         .trim()
         .eq_ignore_ascii_case(SYSTEM_ADMIN_USERNAME)

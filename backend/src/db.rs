@@ -3,6 +3,7 @@ use sqlx::{PgPool, postgres::PgPoolOptions};
 use std::time::Duration;
 use uuid::Uuid;
 
+pub mod cloudbase_auth;
 pub mod cloudbase_rpc;
 
 pub type DbPool = PgPool;

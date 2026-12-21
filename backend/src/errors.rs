@@ -23,6 +23,8 @@ pub enum AppError {
     Conflict(serde_json::Value),
     #[error(transparent)]
     Database(#[from] sqlx::Error),
+    #[error("CloudBase database operation failed")]
+    Cloudbase,
 }
 
 #[derive(Debug, Serialize)]
@@ -40,7 +42,7 @@ impl IntoResponse for AppError {
             AppError::PayloadTooLarge => StatusCode::PAYLOAD_TOO_LARGE,
             AppError::Validation(_) => StatusCode::BAD_REQUEST,
             AppError::Conflict(_) => StatusCode::CONFLICT,
-            AppError::Database(_) => StatusCode::INTERNAL_SERVER_ERROR,
+            AppError::Database(_) | AppError::Cloudbase => StatusCode::INTERNAL_SERVER_ERROR,
         };
 
         if let AppError::Conflict(body) = self {
@@ -56,3 +58,10 @@ impl IntoResponse for AppError {
 }
 
 pub type AppResult<T> = Result<T, AppError>;
+
+impl From<crate::db::cloudbase_rpc::RpcError> for AppError {
+    fn from(error: crate::db::cloudbase_rpc::RpcError) -> Self {
+        tracing::error!(%error, "CloudBase RPC failed");
+        AppError::Cloudbase
+    }
+}

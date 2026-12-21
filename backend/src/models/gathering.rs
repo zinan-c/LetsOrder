@@ -55,7 +55,7 @@ pub struct UpdateGatheringRequest {
     pub expires_at: DateTime<Utc>,
 }
 
-#[derive(Debug, Clone, Serialize, sqlx::FromRow)]
+#[derive(Debug, Clone, Serialize, Deserialize, sqlx::FromRow)]
 pub struct Participant {
     pub id: Uuid,
     pub gathering_id: Uuid,
