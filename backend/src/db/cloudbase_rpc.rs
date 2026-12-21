@@ -21,6 +21,12 @@ pub enum RpcError {
 }
 
 impl CloudbaseRpc {
+    #[cfg(test)]
+    pub(crate) fn with_base_url(mut self, base_url: String) -> Self {
+        self.base_url = base_url;
+        self
+    }
+
     pub fn from_env() -> anyhow::Result<Self> {
         let env_id = std::env::var("CLOUDBASE_ENV_ID")
             .map_err(|_| anyhow::anyhow!("CLOUDBASE_ENV_ID is required for CloudBase RPC"))?;

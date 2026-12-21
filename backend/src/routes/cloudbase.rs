@@ -1,0 +1,287 @@
+//! HTTP routes backed by CloudBase shared PostgreSQL RPC. Keep this router
+//! separate until every TCP feature has a matching RPC implementation.
+use axum::{
+    Json, Router,
+    extract::{Path, State},
+    http::{HeaderMap, StatusCode},
+    routing::{get, patch, post},
+};
+use serde_json::{Value, json};
+use uuid::Uuid;
+
+use crate::{
+    db::{cloudbase_auth, cloudbase_gatherings, cloudbase_menu, cloudbase_rpc::CloudbaseRpc},
+    errors::{AppError, AppResult},
+    models::{
+        CreateGatheringRequest, CreateMenuItemRequest, LoginRequest, RegisterRequest,
+        UpdateMenuItemRequest,
+    },
+    routes::{LoginRateLimiter, RegisterRateLimiter},
+};
+
+#[derive(Clone)]
+struct CloudbaseState {
+    rpc: CloudbaseRpc,
+    login_limiter: LoginRateLimiter,
+    register_limiter: RegisterRateLimiter,
+}
+
+pub fn router(rpc: CloudbaseRpc) -> Router {
+    let state = CloudbaseState {
+        rpc,
+        login_limiter: LoginRateLimiter::default(),
+        register_limiter: RegisterRateLimiter::default(),
+    };
+    Router::new()
+        .route("/health", get(super::health::health_check))
+        .route("/ready", get(readiness))
+        .route("/api/auth/login", post(login))
+        .route("/api/auth/register", post(register))
+        .route("/api/auth/me", get(me))
+        .route("/api/auth/logout", post(logout))
+        .route(
+            "/api/gatherings",
+            get(list_gatherings).post(create_gathering),
+        )
+        .route("/api/gatherings/active", get(list_active_gatherings))
+        .route("/api/gatherings/{invite_code}", get(get_gathering))
+        .route(
+            "/api/gatherings/invite/{invite_code}/participants",
+            post(join_gathering),
+        )
+        .route(
+            "/api/gatherings/{gathering_id}/menu-items",
+            get(list_menu_items).post(create_menu_item),
+        )
+        .route("/api/menu-items/{item_id}", patch(update_menu_item))
+        .fallback(not_implemented)
+        .with_state(state)
+}
+
+async fn readiness(State(state): State<CloudbaseState>) -> StatusCode {
+    let response: Result<Value, _> = state.rpc.call("letsorder_rpc_probe", &json!({})).await;
+    if matches!(response, Ok(value) if value == json!({ "status": "ok" })) {
+        StatusCode::OK
+    } else {
+        StatusCode::SERVICE_UNAVAILABLE
+    }
+}
+
+async fn login(
+    State(state): State<CloudbaseState>,
+    Json(payload): Json<LoginRequest>,
+) -> AppResult<Json<Value>> {
+    let key = payload.username.trim().to_lowercase();
+    if state.login_limiter.is_blocked(&key) {
+        return Err(AppError::RateLimited);
+    }
+    let response = match cloudbase_auth::login(&state.rpc, payload).await {
+        Ok(response) => {
+            state.login_limiter.clear(&key);
+            response
+        }
+        Err(AppError::Forbidden) => {
+            state.login_limiter.record_failure(&key);
+            return Err(AppError::Forbidden);
+        }
+        Err(error) => return Err(error),
+    };
+    Ok(Json(json!(response)))
+}
+
+async fn register(
+    State(state): State<CloudbaseState>,
+    headers: HeaderMap,
+    Json(payload): Json<RegisterRequest>,
+) -> AppResult<Json<Value>> {
+    let key = headers
+        .get("x-forwarded-for")
+        .or_else(|| headers.get("x-real-ip"))
+        .and_then(|value| value.to_str().ok())
+        .and_then(|value| value.split(',').next())
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+        .unwrap_or("unknown-client");
+    if !state.register_limiter.try_acquire(key) {
+        return Err(AppError::RateLimited);
+    }
+    Ok(Json(json!(
+        cloudbase_auth::register(&state.rpc, payload).await?
+    )))
+}
+
+async fn me(State(state): State<CloudbaseState>, headers: HeaderMap) -> AppResult<Json<Value>> {
+    let user = cloudbase_auth::me(&state.rpc, bearer_token(&headers)?).await?;
+    Ok(Json(json!({ "user": user })))
+}
+
+async fn logout(State(state): State<CloudbaseState>, headers: HeaderMap) -> AppResult<StatusCode> {
+    cloudbase_auth::logout(&state.rpc, bearer_token(&headers)?).await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+async fn list_gatherings(
+    State(state): State<CloudbaseState>,
+    headers: HeaderMap,
+) -> AppResult<Json<Value>> {
+    let gatherings = cloudbase_gatherings::list(&state.rpc, bearer_token(&headers)?, false).await?;
+    Ok(Json(json!({ "gatherings": gatherings })))
+}
+
+async fn list_active_gatherings(
+    State(state): State<CloudbaseState>,
+    headers: HeaderMap,
+) -> AppResult<Json<Value>> {
+    let gatherings = cloudbase_gatherings::list(&state.rpc, bearer_token(&headers)?, true).await?;
+    Ok(Json(json!({ "gatherings": gatherings })))
+}
+
+async fn create_gathering(
+    State(state): State<CloudbaseState>,
+    headers: HeaderMap,
+    Json(payload): Json<CreateGatheringRequest>,
+) -> AppResult<Json<Value>> {
+    let gathering =
+        cloudbase_gatherings::create(&state.rpc, bearer_token(&headers)?, payload).await?;
+    Ok(Json(json!(gathering)))
+}
+
+async fn get_gathering(
+    State(state): State<CloudbaseState>,
+    Path(invite_code): Path<String>,
+    headers: HeaderMap,
+) -> AppResult<Json<Value>> {
+    let gathering =
+        cloudbase_gatherings::get(&state.rpc, bearer_token(&headers)?, &invite_code).await?;
+    Ok(Json(json!({ "gathering": gathering })))
+}
+
+async fn join_gathering(
+    State(state): State<CloudbaseState>,
+    Path(invite_code): Path<String>,
+    headers: HeaderMap,
+) -> AppResult<Json<Value>> {
+    let result =
+        cloudbase_gatherings::join(&state.rpc, bearer_token(&headers)?, &invite_code).await?;
+    Ok(Json(json!(result)))
+}
+
+async fn list_menu_items(
+    State(state): State<CloudbaseState>,
+    Path(gathering_id): Path<Uuid>,
+    headers: HeaderMap,
+) -> AppResult<Json<Value>> {
+    let items = cloudbase_menu::list(&state.rpc, bearer_token(&headers)?, gathering_id).await?;
+    Ok(Json(json!({ "menu_items": items })))
+}
+
+async fn create_menu_item(
+    State(state): State<CloudbaseState>,
+    Path(gathering_id): Path<Uuid>,
+    headers: HeaderMap,
+    Json(payload): Json<CreateMenuItemRequest>,
+) -> AppResult<Json<Value>> {
+    let item =
+        cloudbase_menu::create(&state.rpc, bearer_token(&headers)?, gathering_id, payload).await?;
+    Ok(Json(json!({ "menu_item": item })))
+}
+
+async fn update_menu_item(
+    State(state): State<CloudbaseState>,
+    Path(item_id): Path<Uuid>,
+    headers: HeaderMap,
+    Json(payload): Json<UpdateMenuItemRequest>,
+) -> AppResult<Json<Value>> {
+    let item =
+        cloudbase_menu::update(&state.rpc, bearer_token(&headers)?, item_id, payload).await?;
+    Ok(Json(json!({ "menu_item": item })))
+}
+
+async fn not_implemented() -> (StatusCode, Json<Value>) {
+    (
+        StatusCode::NOT_IMPLEMENTED,
+        Json(json!({ "error": "CloudBase shared PG route is not implemented yet" })),
+    )
+}
+
+fn bearer_token(headers: &HeaderMap) -> AppResult<&str> {
+    headers
+        .get("authorization")
+        .and_then(|value| value.to_str().ok())
+        .and_then(|value| value.strip_prefix("Bearer "))
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+        .ok_or(AppError::Forbidden)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use axum::{
+        body::{Body, to_bytes},
+        http::Request,
+        routing::post,
+    };
+    use tower::ServiceExt;
+
+    async fn rpc_response(Path(name): Path<String>, headers: HeaderMap) -> Json<Value> {
+        assert_eq!(headers.get("authorization").unwrap(), "Bearer test-key");
+        Json(match name.as_str() {
+            "letsorder_rpc_probe" => json!({ "status": "ok" }),
+            "letsorder_gathering_list" => json!([]),
+            _ => panic!("unexpected RPC call: {name}"),
+        })
+    }
+
+    #[tokio::test]
+    async fn shared_pg_routes_provide_ready_and_list_responses() {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap();
+        let mock = Router::new().route("/rpc/{name}", post(rpc_response));
+        let server = tokio::spawn(async move { axum::serve(listener, mock).await.unwrap() });
+        let rpc = CloudbaseRpc::new("test-env", "test-key".into())
+            .unwrap()
+            .with_base_url(format!("http://{address}"));
+        let app = router(rpc);
+
+        let ready = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .uri("/ready")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(ready.status(), StatusCode::OK);
+        let list = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .uri("/api/gatherings")
+                    .header("authorization", "Bearer member-session")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(list.status(), StatusCode::OK);
+        let body = to_bytes(list.into_body(), 1024).await.unwrap();
+        assert_eq!(
+            serde_json::from_slice::<Value>(&body).unwrap(),
+            json!({ "gatherings": [] })
+        );
+        let unsupported = app
+            .oneshot(
+                Request::builder()
+                    .uri("/api/photos/example")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(unsupported.status(), StatusCode::NOT_IMPLEMENTED);
+        server.abort();
+    }
+}

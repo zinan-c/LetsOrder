@@ -1,5 +1,6 @@
 pub mod auth;
 pub mod chefs;
+pub mod cloudbase;
 pub mod gatherings;
 pub mod health;
 pub mod realtime;

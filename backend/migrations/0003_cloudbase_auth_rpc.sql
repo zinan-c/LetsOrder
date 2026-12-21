@@ -2,6 +2,11 @@
 -- All functions are callable through the gateway regardless of GRANT EXECUTE.
 -- Each function explicitly requires the server API Key's service_role claim.
 
+CREATE OR REPLACE FUNCTION public.letsorder_rpc_role_probe()
+RETURNS text LANGUAGE sql STABLE SECURITY INVOKER AS $$
+  SELECT current_setting('request.jwt.claims', true)::jsonb->>'role'
+$$;
+
 CREATE OR REPLACE FUNCTION public.letsorder_auth_lookup(p_username text)
 RETURNS jsonb LANGUAGE plpgsql SECURITY DEFINER
 SET search_path = public, pg_temp AS $$

@@ -18,12 +18,7 @@ async fn main() -> anyhow::Result<()> {
         .init();
 
     let config = config::Config::from_env()?;
-    storage::validate_upload_storage().await?;
-    let pool = db::connect(&config.database_url).await?;
-    services::auth_service::reconcile_system_admin_credential(&pool, &config.admin_password)
-        .await?;
     let (realtime_tx, _) = broadcast::channel(128);
-    spawn_expired_gathering_lock_job(pool.clone(), realtime_tx.clone());
 
     let allowed_origins = config
         .allowed_origins
@@ -34,9 +29,37 @@ async fn main() -> anyhow::Result<()> {
         .allow_origin(allowed_origins)
         .allow_methods([Method::GET, Method::POST, Method::PATCH, Method::DELETE])
         .allow_headers([header::AUTHORIZATION, header::CONTENT_TYPE]);
-    let app = routes::router(pool, realtime_tx)
-        .layer(cors)
-        .layer(TraceLayer::new_for_http());
+    let app = match config.database_backend {
+        config::DatabaseBackend::Tcp => {
+            storage::validate_upload_storage().await?;
+            let pool =
+                db::connect(config.database_url.as_deref().expect("validated TCP URL")).await?;
+            services::auth_service::reconcile_system_admin_credential(
+                &pool,
+                &config.admin_password,
+            )
+            .await?;
+            spawn_expired_gathering_lock_job(pool.clone(), realtime_tx.clone());
+            routes::router(pool, realtime_tx)
+        }
+        config::DatabaseBackend::CloudbaseRpc => {
+            let rpc = db::cloudbase_rpc::CloudbaseRpc::from_env()?;
+            let probe: serde_json::Value = rpc
+                .call("letsorder_rpc_probe", &serde_json::json!({}))
+                .await
+                .context("CloudBase RPC probe failed")?;
+            anyhow::ensure!(
+                probe == serde_json::json!({ "status": "ok" }),
+                "unexpected CloudBase RPC probe result"
+            );
+            db::cloudbase_auth::reconcile_system_admin_credential(&rpc, &config.admin_password)
+                .await
+                .context("CloudBase auth migration is not ready")?;
+            routes::cloudbase::router(rpc)
+        }
+    }
+    .layer(cors)
+    .layer(TraceLayer::new_for_http());
 
     let addr = SocketAddr::from(([0, 0, 0, 0], config.port));
     let listener = TcpListener::bind(addr)
