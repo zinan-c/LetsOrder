@@ -32,9 +32,7 @@ impl CloudbaseRpc {
             anyhow::anyhow!("CLOUDBASE_ENV_ID or TCB_ENV is required for CloudBase RPC")
         })?;
         let api_key = env_value("CLOUDBASE_API_KEY", "CLOUDBASE_APIKEY").ok_or_else(|| {
-            anyhow::anyhow!(
-                "CLOUDBASE_API_KEY or CLOUDBASE_APIKEY is required for CloudBase RPC"
-            )
+            anyhow::anyhow!("CLOUDBASE_API_KEY or CLOUDBASE_APIKEY is required for CloudBase RPC")
         })?;
         Self::new(&env_id, api_key).map_err(Into::into)
     }

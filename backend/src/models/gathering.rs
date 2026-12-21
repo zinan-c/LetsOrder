@@ -162,7 +162,7 @@ pub struct ActivityLog {
     pub created_at: DateTime<Utc>,
 }
 
-#[derive(Debug, Clone, Serialize, sqlx::FromRow)]
+#[derive(Debug, Clone, Serialize, Deserialize, sqlx::FromRow)]
 pub struct Photo {
     pub id: Uuid,
     pub gathering_id: Uuid,

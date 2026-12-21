@@ -25,6 +25,8 @@ pub enum AppError {
     Database(#[from] sqlx::Error),
     #[error("CloudBase database operation failed")]
     Cloudbase,
+    #[error("photo storage is not enabled")]
+    Unavailable,
 }
 
 #[derive(Debug, Serialize)]
@@ -43,6 +45,7 @@ impl IntoResponse for AppError {
             AppError::Validation(_) => StatusCode::BAD_REQUEST,
             AppError::Conflict(_) => StatusCode::CONFLICT,
             AppError::Database(_) | AppError::Cloudbase => StatusCode::INTERNAL_SERVER_ERROR,
+            AppError::Unavailable => StatusCode::SERVICE_UNAVAILABLE,
         };
 
         if let AppError::Conflict(body) = self {

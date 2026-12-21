@@ -44,6 +44,20 @@ async fn main() -> anyhow::Result<()> {
         }
         config::DatabaseBackend::CloudbaseRpc => {
             let rpc = db::cloudbase_rpc::CloudbaseRpc::from_env()?;
+            let photos_enabled = matches!(
+                std::env::var("LETSORDER_ENABLE_PHOTOS").as_deref(),
+                Ok("1" | "true")
+            );
+            if photos_enabled {
+                storage::validate_upload_storage().await?;
+                let _: serde_json::Value = rpc
+                    .call(
+                        "letsorder_photo_deleted_files",
+                        &serde_json::json!({ "p_limit": 0 }),
+                    )
+                    .await
+                    .context("CloudBase photo migration is not ready")?;
+            }
             let probe: serde_json::Value = rpc
                 .call("letsorder_rpc_probe", &serde_json::json!({}))
                 .await
@@ -56,7 +70,10 @@ async fn main() -> anyhow::Result<()> {
                 .await
                 .context("CloudBase auth migration is not ready")?;
             spawn_cloudbase_expiry_job(rpc.clone());
-            routes::cloudbase::router(rpc)
+            if photos_enabled {
+                spawn_cloudbase_photo_cleanup_job(rpc.clone());
+            }
+            routes::cloudbase::router(rpc, photos_enabled)
         }
     }
     .layer(cors)
@@ -127,6 +144,20 @@ fn spawn_cloudbase_expiry_job(rpc: db::cloudbase_rpc::CloudbaseRpc) {
                 Ok(count) if count > 0 => tracing::info!(count, "auto locked expired gatherings"),
                 Ok(_) => {}
                 Err(error) => tracing::warn!(%error, "failed to auto lock expired gatherings"),
+            }
+        }
+    });
+}
+
+fn spawn_cloudbase_photo_cleanup_job(rpc: db::cloudbase_rpc::CloudbaseRpc) {
+    tokio::spawn(async move {
+        let mut interval = time::interval(time::Duration::from_secs(600));
+        loop {
+            interval.tick().await;
+            match db::cloudbase_photos::cleanup_deleted(&rpc, 20).await {
+                Ok(count) if count > 0 => tracing::info!(count, "cleaned deleted photo files"),
+                Ok(_) => {}
+                Err(error) => tracing::warn!(%error, "failed to clean deleted photo files"),
             }
         }
     });

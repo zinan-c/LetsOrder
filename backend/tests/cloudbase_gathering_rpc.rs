@@ -191,6 +191,72 @@ async fn admin_creates_invite_and_member_joins_with_access_control() {
         .await
         .unwrap();
     assert_eq!(ratings[0]["rating_count"], 1);
+    let photo_id = Uuid::new_v4().to_string();
+    let file_url = format!("/resources/uploads/{}.png", Uuid::new_v4().simple());
+    let photo: Value =
+        sqlx::query_scalar("SELECT public.letsorder_photo_create($1,$2,$3,$4,$5,$6)")
+            .bind(&user_token)
+            .bind(&gathering_id)
+            .bind(&photo_id)
+            .bind(&file_url)
+            .bind("Dinner photo")
+            .bind(Uuid::new_v4().to_string())
+            .fetch_one(&mut *tx)
+            .await
+            .unwrap();
+    assert_eq!(photo["id"], photo_id);
+    let can_read: bool = sqlx::query_scalar("SELECT public.letsorder_photo_access($1,$2)")
+        .bind(&user_token)
+        .bind(&file_url)
+        .fetch_one(&mut *tx)
+        .await
+        .unwrap();
+    assert!(can_read);
+    let photos: Value = sqlx::query_scalar("SELECT public.letsorder_photo_list($1,$2)")
+        .bind(&user_token)
+        .bind(&gathering_id)
+        .fetch_one(&mut *tx)
+        .await
+        .unwrap();
+    assert_eq!(photos.as_array().unwrap().len(), 1);
+    let caption: Value =
+        sqlx::query_scalar("SELECT public.letsorder_photo_update_caption($1,$2,$3,$4)")
+            .bind(&admin_token)
+            .bind(&photo_id)
+            .bind("New caption")
+            .bind(Uuid::new_v4().to_string())
+            .fetch_one(&mut *tx)
+            .await
+            .unwrap();
+    assert_eq!(caption["caption"], "New caption");
+    let deleted: Value = sqlx::query_scalar("SELECT public.letsorder_photo_delete($1,$2,$3)")
+        .bind(&admin_token)
+        .bind(&photo_id)
+        .bind(Uuid::new_v4().to_string())
+        .fetch_one(&mut *tx)
+        .await
+        .unwrap();
+    assert_eq!(deleted["id"], photo_id);
+    let no_access: bool = sqlx::query_scalar("SELECT public.letsorder_photo_access($1,$2)")
+        .bind(&user_token)
+        .bind(&file_url)
+        .fetch_one(&mut *tx)
+        .await
+        .unwrap();
+    assert!(!no_access);
+    let deleted_files: Value =
+        sqlx::query_scalar("SELECT public.letsorder_photo_deleted_files($1)")
+            .bind(20_i32)
+            .fetch_one(&mut *tx)
+            .await
+            .unwrap();
+    assert_eq!(deleted_files[0]["id"], photo_id);
+    let purged: bool = sqlx::query_scalar("SELECT public.letsorder_photo_purge_deleted($1)")
+        .bind(&photo_id)
+        .fetch_one(&mut *tx)
+        .await
+        .unwrap();
+    assert!(purged);
     let participants: Value =
         sqlx::query_scalar("SELECT public.letsorder_gathering_participants($1,$2)")
             .bind(&user_token)

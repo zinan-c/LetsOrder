@@ -2,8 +2,10 @@
 //! separate until every TCP feature has a matching RPC implementation.
 use axum::{
     Json, Router,
-    extract::{Path, State},
-    http::{HeaderMap, StatusCode},
+    body::Body,
+    extract::{DefaultBodyLimit, Multipart, Path, State},
+    http::{HeaderMap, StatusCode, header},
+    response::{IntoResponse, Response},
     routing::{get, patch, post},
 };
 use serde_json::{Value, json};
@@ -11,13 +13,14 @@ use uuid::Uuid;
 
 use crate::{
     db::{
-        cloudbase_auth, cloudbase_gatherings, cloudbase_menu, cloudbase_review,
+        cloudbase_auth, cloudbase_gatherings, cloudbase_menu, cloudbase_photos, cloudbase_review,
         cloudbase_rpc::CloudbaseRpc,
     },
     errors::{AppError, AppResult},
     models::{
         ClaimHostRequest, CreateGatheringRequest, CreateMenuItemRequest, LoginRequest,
         RateMenuItemRequest, RegisterRequest, UpdateGatheringRequest, UpdateMenuItemRequest,
+        UpdatePhotoRequest,
     },
     routes::{LoginRateLimiter, RegisterRateLimiter},
 };
@@ -25,13 +28,15 @@ use crate::{
 #[derive(Clone)]
 struct CloudbaseState {
     rpc: CloudbaseRpc,
+    photos_enabled: bool,
     login_limiter: LoginRateLimiter,
     register_limiter: RegisterRateLimiter,
 }
 
-pub fn router(rpc: CloudbaseRpc) -> Router {
+pub fn router(rpc: CloudbaseRpc, photos_enabled: bool) -> Router {
     let state = CloudbaseState {
         rpc,
+        photos_enabled,
         login_limiter: LoginRateLimiter::default(),
         register_limiter: RegisterRateLimiter::default(),
     };
@@ -78,8 +83,21 @@ pub fn router(rpc: CloudbaseRpc) -> Router {
             "/api/gatherings/{gathering_id}/menu-items",
             get(list_menu_items).post(create_menu_item),
         )
+        .route(
+            "/api/gatherings/{gathering_id}/photos",
+            get(list_photos)
+                .post(upload_photo)
+                .layer(DefaultBodyLimit::max(
+                    crate::services::gathering_service::MAX_PHOTO_REQUEST_BYTES,
+                )),
+        )
         .route("/api/menu-items/{item_id}", patch(update_menu_item))
         .route("/api/menu-items/{item_id}/rating", post(rate_menu_item))
+        .route(
+            "/api/photos/{photo_id}",
+            patch(update_photo).delete(delete_photo),
+        )
+        .route("/resources/uploads/{filename}", get(serve_photo_resource))
         .fallback(not_implemented)
         .with_state(state)
 }
@@ -317,6 +335,93 @@ async fn rate_menu_item(
     Ok(Json(json!({ "rating": rating })))
 }
 
+async fn list_photos(
+    State(state): State<CloudbaseState>,
+    Path(gathering_id): Path<Uuid>,
+    headers: HeaderMap,
+) -> AppResult<Json<Value>> {
+    ensure_photos_enabled(&state)?;
+    let photos = cloudbase_photos::list(&state.rpc, bearer_token(&headers)?, gathering_id).await?;
+    Ok(Json(json!({ "photos": photos })))
+}
+
+async fn upload_photo(
+    State(state): State<CloudbaseState>,
+    Path(gathering_id): Path<Uuid>,
+    headers: HeaderMap,
+    multipart: Multipart,
+) -> AppResult<Json<Value>> {
+    ensure_photos_enabled(&state)?;
+    let photo =
+        cloudbase_photos::upload(&state.rpc, bearer_token(&headers)?, gathering_id, multipart)
+            .await?;
+    Ok(Json(json!({ "photo": photo })))
+}
+
+async fn update_photo(
+    State(state): State<CloudbaseState>,
+    Path(photo_id): Path<Uuid>,
+    headers: HeaderMap,
+    Json(payload): Json<UpdatePhotoRequest>,
+) -> AppResult<Json<Value>> {
+    ensure_photos_enabled(&state)?;
+    let photo = cloudbase_photos::update_caption(
+        &state.rpc,
+        bearer_token(&headers)?,
+        photo_id,
+        &payload.caption,
+    )
+    .await?;
+    Ok(Json(json!({ "photo": photo })))
+}
+
+async fn delete_photo(
+    State(state): State<CloudbaseState>,
+    Path(photo_id): Path<Uuid>,
+    headers: HeaderMap,
+) -> AppResult<Json<Value>> {
+    ensure_photos_enabled(&state)?;
+    let photo = cloudbase_photos::delete(&state.rpc, bearer_token(&headers)?, photo_id).await?;
+    Ok(Json(json!({ "photo": photo })))
+}
+
+async fn serve_photo_resource(
+    State(state): State<CloudbaseState>,
+    Path(filename): Path<String>,
+    headers: HeaderMap,
+) -> AppResult<Response> {
+    ensure_photos_enabled(&state)?;
+    if filename.is_empty() || filename.contains('/') || filename.contains('\\') {
+        return Err(AppError::NotFound);
+    }
+    let file_url = format!("/resources/uploads/{filename}");
+    if !cloudbase_photos::can_read(&state.rpc, bearer_token(&headers)?, &file_url).await? {
+        return Err(AppError::NotFound);
+    }
+    let bytes = tokio::fs::read(crate::storage::upload_dir().join(&filename))
+        .await
+        .map_err(|_| AppError::NotFound)?;
+    let content_type = match std::path::Path::new(&filename)
+        .extension()
+        .and_then(|e| e.to_str())
+    {
+        Some("jpg" | "jpeg") => "image/jpeg",
+        Some("png") => "image/png",
+        Some("webp") => "image/webp",
+        Some("gif") => "image/gif",
+        _ => "application/octet-stream",
+    };
+    Ok(([(header::CONTENT_TYPE, content_type)], Body::from(bytes)).into_response())
+}
+
+fn ensure_photos_enabled(state: &CloudbaseState) -> AppResult<()> {
+    if state.photos_enabled {
+        Ok(())
+    } else {
+        Err(AppError::Unavailable)
+    }
+}
+
 async fn not_implemented() -> (StatusCode, Json<Value>) {
     (
         StatusCode::NOT_IMPLEMENTED,
@@ -362,7 +467,7 @@ mod tests {
         let rpc = CloudbaseRpc::new("test-env", "test-key".into())
             .unwrap()
             .with_base_url(format!("http://{address}"));
-        let app = router(rpc);
+        let app = router(rpc, false);
 
         let ready = app
             .clone()
@@ -392,16 +497,16 @@ mod tests {
             serde_json::from_slice::<Value>(&body).unwrap(),
             json!({ "gatherings": [] })
         );
-        let unsupported = app
+        let unavailable = app
             .oneshot(
                 Request::builder()
-                    .uri("/api/photos/example")
+                    .uri("/api/gatherings/00000000-0000-0000-0000-000000000001/photos")
                     .body(Body::empty())
                     .unwrap(),
             )
             .await
             .unwrap();
-        assert_eq!(unsupported.status(), StatusCode::NOT_IMPLEMENTED);
+        assert_eq!(unavailable.status(), StatusCode::SERVICE_UNAVAILABLE);
         server.abort();
     }
 }

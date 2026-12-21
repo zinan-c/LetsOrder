@@ -20,5 +20,8 @@ pub use photos::{
     MAX_PHOTO_BYTES, MAX_PHOTO_REQUEST_BYTES, cleanup_deleted_photo_files, delete_photo,
     list_photos, update_photo_caption, upload_photo,
 };
+pub(crate) use photos::{
+    detect_image_extension, map_multipart_error, validate_photo_in_blocking_pool,
+};
 pub use ratings::{list_menu_ratings, rate_menu_item};
 pub use recommendations::list_dish_recommendations;

@@ -167,7 +167,7 @@ pub async fn upload_photo(
     get_photo_by_id(pool, photo_id).await
 }
 
-fn map_multipart_error(error: MultipartError) -> AppError {
+pub(crate) fn map_multipart_error(error: MultipartError) -> AppError {
     if error.status() == StatusCode::PAYLOAD_TOO_LARGE {
         AppError::PayloadTooLarge
     } else {
@@ -175,7 +175,7 @@ fn map_multipart_error(error: MultipartError) -> AppError {
     }
 }
 
-async fn validate_photo_in_blocking_pool(file_bytes: Vec<u8>) -> AppResult<Vec<u8>> {
+pub(crate) async fn validate_photo_in_blocking_pool(file_bytes: Vec<u8>) -> AppResult<Vec<u8>> {
     let permit = IMAGE_PROCESSING_SLOTS
         .clone()
         .acquire_owned()
@@ -329,7 +329,7 @@ fn inject_photo_persistence_failure(
     Ok(())
 }
 
-fn detect_image_extension(bytes: &[u8]) -> Option<&'static str> {
+pub(crate) fn detect_image_extension(bytes: &[u8]) -> Option<&'static str> {
     if bytes.starts_with(b"\x89PNG\r\n\x1a\n") {
         return Some("png");
     }

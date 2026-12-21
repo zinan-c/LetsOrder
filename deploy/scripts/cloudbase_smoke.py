@@ -8,10 +8,12 @@ import argparse
 import datetime as dt
 import json
 import os
+import struct
 import urllib.error
 import urllib.parse
 import urllib.request
 import uuid
+import zlib
 
 
 def request(base_url, method, path, body=None, token=None, expected=200):
@@ -36,9 +38,54 @@ def request(base_url, method, path, body=None, token=None, expected=200):
     return json.loads(payload) if payload else None
 
 
+def photo_bytes():
+    def chunk(kind, data):
+        return (struct.pack(">I", len(data)) + kind + data +
+                struct.pack(">I", zlib.crc32(kind + data) & 0xffffffff))
+    ihdr = struct.pack(">IIBBBBB", 1, 1, 8, 2, 0, 0, 0)
+    return (b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", ihdr) +
+            chunk(b"IDAT", zlib.compress(b"\x00\xff\x00\x00")) +
+            chunk(b"IEND", b""))
+
+
+def upload_test_photo(base, gathering_id, guest_token, admin_token):
+    boundary = f"letsorder-smoke-{uuid.uuid4().hex}"
+    image = photo_bytes()
+    body = (
+        f"--{boundary}\r\nContent-Disposition: form-data; name=\"caption\"\r\n\r\n"
+        "Smoke photo\r\n"
+        f"--{boundary}\r\nContent-Disposition: form-data; name=\"file\"; "
+        "filename=\"smoke.png\"\r\nContent-Type: image/png\r\n\r\n"
+    ).encode() + image + f"\r\n--{boundary}--\r\n".encode()
+    req = urllib.request.Request(
+        base + f"/api/gatherings/{gathering_id}/photos",
+        data=body,
+        headers={
+            "Authorization": f"Bearer {guest_token}",
+            "Content-Type": f"multipart/form-data; boundary={boundary}",
+        },
+        method="POST",
+    )
+    with urllib.request.urlopen(req, timeout=20) as response:
+        photo = json.load(response)["photo"]
+    assert photo["caption"] == "Smoke photo"
+    assert len(request(base, "GET", f"/api/gatherings/{gathering_id}/photos",
+                       token=guest_token)["photos"]) == 1
+    read_req = urllib.request.Request(base + photo["file_url"],
+                                      headers={"Authorization": f"Bearer {guest_token}"})
+    with urllib.request.urlopen(read_req, timeout=20) as response:
+        assert response.read() == image
+    updated = request(base, "PATCH", f"/api/photos/{photo['id']}",
+                      {"caption": "Updated smoke photo"}, admin_token)["photo"]
+    assert updated["caption"] == "Updated smoke photo"
+    request(base, "DELETE", f"/api/photos/{photo['id']}", token=admin_token)
+    request(base, "GET", photo["file_url"], token=guest_token, expected=404)
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--base-url", default="http://127.0.0.1:18082")
+    parser.add_argument("--photos", action="store_true", help="test mounted photo storage")
     args = parser.parse_args()
     password = os.environ["LETSORDER_ADMIN_PASSWORD"]
     base = args.base_url.rstrip("/")
@@ -103,6 +150,8 @@ def main():
     assert ratings[0]["rating_count"] == 1
     assert len(request(base, "GET", f"/api/gatherings/{gathering['id']}/activity-logs",
                        token=guest_token)["activity_logs"]) >= 4
+    if args.photos:
+        upload_test_photo(base, gathering["id"], guest_token, admin_token)
     claimed = request(base, "POST", f"/api/gatherings/{gathering['id']}/host/claim",
                       {"claim_token": created["access_token"]}, guest_token)["participant"]
     assert claimed["role"] == "host"
@@ -123,7 +172,8 @@ def main():
     request(base, "POST", "/api/auth/logout", token=logged_in["token"], expected=204)
     request(base, "GET", "/api/auth/me", token=logged_in["token"], expected=401)
 
-    print("CloudBase shared-PG HTTP flow passed (auth, gathering, menu, rating, lifecycle)")
+    print("CloudBase shared-PG HTTP flow passed (auth, gathering, menu, rating, lifecycle" +
+          (", photos)" if args.photos else ")"))
     print(f"test gathering id: {gathering['id']}")
     print(f"test invite code: {gathering['invite_code']}")
     print(f"test account id: {guest['user']['id']}")
