@@ -3,6 +3,8 @@ use sqlx::{PgPool, postgres::PgPoolOptions};
 use std::time::Duration;
 use uuid::Uuid;
 
+pub mod cloudbase_rpc;
+
 pub type DbPool = PgPool;
 
 pub async fn connect(database_url: &str) -> anyhow::Result<DbPool> {
