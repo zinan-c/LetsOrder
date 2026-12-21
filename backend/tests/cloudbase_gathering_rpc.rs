@@ -1,0 +1,197 @@
+use chrono::{Duration, Utc};
+use letsorder_backend::db;
+use serde_json::Value;
+use uuid::Uuid;
+
+#[tokio::test]
+async fn admin_creates_invite_and_member_joins_with_access_control() {
+    let pool = db::connect_test_database().await.unwrap();
+    let mut tx = pool.begin().await.unwrap();
+    sqlx::query("SET LOCAL request.jwt.claims = '{\"role\":\"service_role\"}'")
+        .execute(&mut *tx)
+        .await
+        .unwrap();
+    let _: bool = sqlx::query_scalar("SELECT public.letsorder_auth_reconcile_admin($1)")
+        .bind("admin-hash")
+        .fetch_one(&mut *tx)
+        .await
+        .unwrap();
+    let admin_id = "00000000-0000-0000-0000-000000000001";
+    let admin_token = Uuid::new_v4().to_string();
+    let _: Value = sqlx::query_scalar("SELECT public.letsorder_auth_create_session($1,$2,$3)")
+        .bind(admin_id)
+        .bind(&admin_token)
+        .bind(Utc::now() + Duration::hours(1))
+        .fetch_one(&mut *tx)
+        .await
+        .unwrap();
+
+    let gathering_id = Uuid::new_v4().to_string();
+    let created: Value = sqlx::query_scalar(
+        "SELECT public.letsorder_gathering_create($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12)",
+    )
+    .bind(&admin_token)
+    .bind(&gathering_id)
+    .bind("Dinner")
+    .bind(Some("A dinner"))
+    .bind("dinner")
+    .bind(None::<chrono::DateTime<Utc>>)
+    .bind(Utc::now() + Duration::hours(2))
+    .bind(Uuid::new_v4().to_string())
+    .bind("Host")
+    .bind("token-hash")
+    .bind("host-claim-token")
+    .bind(Uuid::new_v4().to_string())
+    .fetch_one(&mut *tx)
+    .await
+    .unwrap();
+    assert_eq!(created["gathering"]["invite_code"], "dinner");
+    assert_eq!(created["host"]["role"], "host");
+    assert!(created["host"].get("access_token_hash").is_none());
+    assert_eq!(created["access_token"], "host-claim-token");
+
+    let user_token = Uuid::new_v4().to_string();
+    let registered: Value =
+        sqlx::query_scalar("SELECT public.letsorder_auth_register($1,$2,$3,$4,$5,$6,$7,$8,$9)")
+            .bind(Uuid::new_v4().to_string())
+            .bind("member")
+            .bind("Member")
+            .bind("member-hash")
+            .bind(&user_token)
+            .bind(Utc::now() + Duration::hours(1))
+            .bind(Uuid::new_v4().to_string())
+            .bind(None::<String>)
+            .bind(Some("dinner"))
+            .fetch_one(&mut *tx)
+            .await
+            .unwrap();
+    assert_eq!(registered["participant"]["gathering_id"], gathering_id);
+    let member_gathering: Value =
+        sqlx::query_scalar("SELECT public.letsorder_gathering_get($1,$2)")
+            .bind(&user_token)
+            .bind("dinner")
+            .fetch_one(&mut *tx)
+            .await
+            .unwrap();
+    assert_eq!(member_gathering["id"], gathering_id);
+    let joined: Value = sqlx::query_scalar("SELECT public.letsorder_gathering_join($1,$2,$3)")
+        .bind(&user_token)
+        .bind("dinner")
+        .bind(Uuid::new_v4().to_string())
+        .fetch_one(&mut *tx)
+        .await
+        .unwrap();
+    assert_eq!(joined["participant"]["id"], registered["participant"]["id"]);
+    let list: Value = sqlx::query_scalar("SELECT public.letsorder_gathering_list($1,$2)")
+        .bind(&user_token)
+        .bind(false)
+        .fetch_one(&mut *tx)
+        .await
+        .unwrap();
+    assert_eq!(list.as_array().unwrap().len(), 1);
+    assert_eq!(list[0]["participant_count"], 2);
+
+    let item_id = Uuid::new_v4().to_string();
+    let item: Value = sqlx::query_scalar(
+        "SELECT public.letsorder_menu_create($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12)",
+    )
+    .bind(&user_token)
+    .bind(&gathering_id)
+    .bind(&item_id)
+    .bind("Rice")
+    .bind(Some("Main"))
+    .bind(2_i64)
+    .bind(Some("bowls"))
+    .bind(None::<String>)
+    .bind(None::<String>)
+    .bind(None::<String>)
+    .bind("planned")
+    .bind(Uuid::new_v4().to_string())
+    .fetch_one(&mut *tx)
+    .await
+    .unwrap();
+    assert_eq!(item["revision"], 1);
+    let updated: Value = sqlx::query_scalar(
+        "SELECT public.letsorder_menu_update($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12)",
+    )
+    .bind(&user_token)
+    .bind(&item_id)
+    .bind(1_i64)
+    .bind(Some("Fried Rice"))
+    .bind(None::<String>)
+    .bind(None::<i64>)
+    .bind(None::<String>)
+    .bind(None::<String>)
+    .bind(None::<String>)
+    .bind(None::<String>)
+    .bind(Some("prepared"))
+    .bind(Uuid::new_v4().to_string())
+    .fetch_one(&mut *tx)
+    .await
+    .unwrap();
+    assert_eq!(updated["revision"], 2);
+    assert_eq!(updated["name"], "Fried Rice");
+    let stale: Value = sqlx::query_scalar(
+        "SELECT public.letsorder_menu_update($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12)",
+    )
+    .bind(&user_token)
+    .bind(&item_id)
+    .bind(1_i64)
+    .bind(Some("Stale Change"))
+    .bind(None::<String>)
+    .bind(None::<i64>)
+    .bind(None::<String>)
+    .bind(None::<String>)
+    .bind(None::<String>)
+    .bind(None::<String>)
+    .bind(None::<String>)
+    .bind(Uuid::new_v4().to_string())
+    .fetch_one(&mut *tx)
+    .await
+    .unwrap();
+    assert_eq!(stale["error"], "revision_conflict");
+    assert_eq!(stale["latest_menu_item"]["name"], "Fried Rice");
+    let items: Value = sqlx::query_scalar("SELECT public.letsorder_menu_list($1,$2)")
+        .bind(&user_token)
+        .bind(&gathering_id)
+        .fetch_one(&mut *tx)
+        .await
+        .unwrap();
+    assert_eq!(items[0]["revision"], 2);
+    tx.rollback().await.unwrap();
+}
+
+#[tokio::test]
+async fn gathering_creation_requires_admin_and_service_role() {
+    let pool = db::connect_test_database().await.unwrap();
+    let mut tx = pool.begin().await.unwrap();
+    sqlx::query("SET LOCAL request.jwt.claims = '{\"role\":\"service_role\"}'")
+        .execute(&mut *tx)
+        .await
+        .unwrap();
+    let result: Value = sqlx::query_scalar(
+        "SELECT public.letsorder_gathering_create($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12)",
+    )
+    .bind("invalid-token")
+    .bind(Uuid::new_v4().to_string())
+    .bind("Unwanted")
+    .bind(None::<String>)
+    .bind("unwanted")
+    .bind(None::<chrono::DateTime<Utc>>)
+    .bind(Utc::now() + Duration::hours(1))
+    .bind(Uuid::new_v4().to_string())
+    .bind("Host")
+    .bind("hash")
+    .bind("token")
+    .bind(Uuid::new_v4().to_string())
+    .fetch_one(&mut *tx)
+    .await
+    .unwrap();
+    assert_eq!(result["error"], "forbidden");
+    let count: i64 = sqlx::query_scalar("SELECT count(*) FROM gatherings")
+        .fetch_one(&mut *tx)
+        .await
+        .unwrap();
+    assert_eq!(count, 0);
+    tx.rollback().await.unwrap();
+}

@@ -2,7 +2,7 @@ use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
-#[derive(Debug, Clone, Serialize, sqlx::FromRow)]
+#[derive(Debug, Clone, Serialize, Deserialize, sqlx::FromRow)]
 pub struct Gathering {
     pub id: Uuid,
     pub title: String,
@@ -18,7 +18,7 @@ pub struct Gathering {
     pub updated_at: DateTime<Utc>,
 }
 
-#[derive(Debug, Clone, Serialize, sqlx::FromRow)]
+#[derive(Debug, Clone, Serialize, Deserialize, sqlx::FromRow)]
 pub struct GatheringListItem {
     pub id: Uuid,
     pub title: String,
@@ -43,7 +43,7 @@ pub struct CreateGatheringRequest {
     pub expires_at: DateTime<Utc>,
 }
 
-#[derive(Debug, Serialize)]
+#[derive(Debug, Serialize, Deserialize)]
 pub struct CreateGatheringResponse {
     pub gathering: Gathering,
     pub host: Participant,
@@ -76,7 +76,7 @@ pub struct ClaimHostRequest {
     pub claim_token: String,
 }
 
-#[derive(Debug, Clone, Serialize, sqlx::FromRow)]
+#[derive(Debug, Clone, Serialize, Deserialize, sqlx::FromRow)]
 pub struct MenuItem {
     pub id: Uuid,
     pub gathering_id: Uuid,

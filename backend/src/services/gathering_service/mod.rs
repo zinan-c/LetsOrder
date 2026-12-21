@@ -8,6 +8,7 @@ mod ratings;
 mod recommendations;
 
 pub use activity_logs::list_activity_logs;
+pub(crate) use common::slugify_title;
 pub use gatherings::{
     archive_gathering, claim_host, create_gathering, get_gathering_by_invite_code,
     list_active_gatherings, list_gatherings, list_gatherings_for_user, list_participants,

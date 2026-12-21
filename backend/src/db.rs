@@ -4,6 +4,8 @@ use std::time::Duration;
 use uuid::Uuid;
 
 pub mod cloudbase_auth;
+pub mod cloudbase_gatherings;
+pub mod cloudbase_menu;
 pub mod cloudbase_rpc;
 
 pub type DbPool = PgPool;

@@ -268,7 +268,7 @@ pub(super) fn is_invite_code_conflict(error: &sqlx::Error) -> bool {
         && database_error.constraint() == Some("gatherings_invite_code_key")
 }
 
-fn slugify_title(title: &str) -> String {
+pub(crate) fn slugify_title(title: &str) -> String {
     if !title.is_ascii() {
         return Uuid::new_v4().simple().to_string()[..8].to_string();
     }
