@@ -28,13 +28,14 @@ impl CloudbaseRpc {
     }
 
     pub fn from_env() -> anyhow::Result<Self> {
-        let env_id = std::env::var("CLOUDBASE_ENV_ID")
-            .map_err(|_| anyhow::anyhow!("CLOUDBASE_ENV_ID is required for CloudBase RPC"))?;
-        let api_key = std::env::var("CLOUDBASE_API_KEY")
-            .map_err(|_| anyhow::anyhow!("CLOUDBASE_API_KEY is required for CloudBase RPC"))?;
-        if api_key.trim().is_empty() {
-            anyhow::bail!("CLOUDBASE_API_KEY must not be empty");
-        }
+        let env_id = env_value("CLOUDBASE_ENV_ID", "TCB_ENV").ok_or_else(|| {
+            anyhow::anyhow!("CLOUDBASE_ENV_ID or TCB_ENV is required for CloudBase RPC")
+        })?;
+        let api_key = env_value("CLOUDBASE_API_KEY", "CLOUDBASE_APIKEY").ok_or_else(|| {
+            anyhow::anyhow!(
+                "CLOUDBASE_API_KEY or CLOUDBASE_APIKEY is required for CloudBase RPC"
+            )
+        })?;
         Self::new(&env_id, api_key).map_err(Into::into)
     }
 
@@ -86,9 +87,20 @@ impl CloudbaseRpc {
     }
 }
 
+fn env_value(primary: &str, fallback: &str) -> Option<String> {
+    choose_nonempty(std::env::var(primary).ok(), std::env::var(fallback).ok())
+}
+
+fn choose_nonempty(primary: Option<String>, fallback: Option<String>) -> Option<String> {
+    [primary, fallback]
+        .into_iter()
+        .flatten()
+        .find(|value| !value.trim().is_empty())
+}
+
 #[cfg(test)]
 mod tests {
-    use super::{CloudbaseRpc, RpcError};
+    use super::{CloudbaseRpc, RpcError, choose_nonempty};
     use axum::{Json, Router, http::HeaderMap, routing::post};
     use serde_json::{Value, json};
 
@@ -115,5 +127,17 @@ mod tests {
             Err(RpcError::InvalidFunction)
         ));
         server.abort();
+    }
+
+    #[test]
+    fn explicit_cloudbase_key_wins_but_injected_alias_is_accepted() {
+        assert_eq!(
+            choose_nonempty(Some("explicit".into()), Some("injected".into())),
+            Some("explicit".into())
+        );
+        assert_eq!(
+            choose_nonempty(Some(" ".into()), Some("injected".into())),
+            Some("injected".into())
+        );
     }
 }
