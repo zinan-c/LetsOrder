@@ -27,12 +27,14 @@ The importer requires empty business tables and uses one transaction. Copy the o
 
 ## CloudBase service setup
 
-1. Provision a CloudBase PostgreSQL instance and note its PostgreSQL protocol connection string. The service must be able to reach it.
-2. Create a private CloudBase/COS bucket or private directory. In the cloud hosting service's **存储挂载**, mount it at `/app/resources/uploads` with write access for the container user (UID 10001). Do not enable public object reads; the API already authorizes photo downloads.
-3. Build from repository root `.` with the default root `Dockerfile`, set service port to `8080`, and configure `DATABASE_URL`, `LETSORDER_ADMIN_PASSWORD`, and `LETSORDER_ENV=production`. The admin password must be at least 12 characters and differ from the development default.
-4. Set the service health endpoint to `/ready`. Check logs and call `/health`, `/ready`, registration, invitation join, menu and photo APIs before routing users.
-5. Associate the mini program AppID with this CloudBase environment, then set its environment ID and service name in `miniprogram/src/api/config.ts`. `wx.cloud.callContainer` includes `X-WX-SERVICE` automatically through the client wrapper.
+1. In a CloudBase environment with shared PostgreSQL, apply `backend/migrations/0001_initial.sql` and `0003_cloudbase_auth_rpc.sql` through `0009_cloudbase_expiry_rpc.sql` in order using the PostgreSQL SQL editor. Apply `0002_cloudbase_rpc_probe.sql` too if the connection probe is absent. The shared instance does not provide a TCP `DATABASE_URL`.
+2. Build from repository root `.` with the default root `Dockerfile`, and set the service port to `8080`. Set `LETSORDER_DATABASE_BACKEND=cloudbase_rpc` and a nondefault `LETSORDER_ADMIN_PASSWORD` of at least 12 characters. Provide `CLOUDBASE_ENV_ID` and `CLOUDBASE_API_KEY`, or use the CloudBase-injected `TCB_ENV` and `CLOUDBASE_APIKEY`. No `DATABASE_URL` is needed in this mode. The image already sets `LETSORDER_ENV=production`.
+3. Set the health endpoint to `/ready`, deploy, then check `/health`, `/ready`, registration, invitation join, menu and rating APIs. The CloudBase deployment details and photo setup are in [`deploy/cloudbase/README.md`](../deploy/cloudbase/README.md).
+4. To enable photos, create a private CloudBase/COS bucket or directory and mount it at `/app/resources/uploads` in the service's **存储挂载** with write access for container UID 10001. Keep public object reads disabled. Only after the mount works, set `LETSORDER_ENABLE_PHOTOS=1` and redeploy; startup checks that the path is writable.
+5. Associate the mini program AppID with this CloudBase environment, then set its environment ID and service name in `miniprogram/src/api/config.ts`. `wx.cloud.callContainer` includes `X-WX-SERVICE` through the client wrapper.
 
-The current Web client requires its own reachable API origin; keep public access enabled only if serving the Web client through this service. For an initial single-instance release, set the service maximum instance count to one: WebSocket broadcasts and login throttling are still process-local. Database writes and the expiry lock transition are idempotent, but real-time fanout and limits need a distributed implementation before scaling horizontally.
+For a standard or dedicated PostgreSQL instance with a protocol connection string, use `LETSORDER_DATABASE_BACKEND=tcp` and configure `DATABASE_URL` instead. The TCP mode requires a writable persistent upload mount at startup.
+
+The CloudBase RPC routes currently cover the mini program's business APIs. Some Web-only endpoints, including WebSocket and account management, still return 501 in this mode. Keep the existing Web deployment on TCP mode until those routes are migrated. For an initial single-instance release, set the service maximum instance count to one: login throttling is process-local and needs a distributed implementation before scaling horizontally.
 
 CloudBase account resources, credentials, AppID association, COS mount and deployment cannot be created from this repository alone. Container build and mounted COS behavior must be verified in the target CloudBase environment.
