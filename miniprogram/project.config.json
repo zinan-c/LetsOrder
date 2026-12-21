@@ -2,7 +2,7 @@
   "miniprogramRoot": "dist/",
   "projectname": "LetsOrder",
   "description": "LetsOrder 微信小程序",
-  "appid": "touristappid",
+  "appid": "wx3a67d574a3f4fdf5",
   "setting": { "urlCheck": true, "es6": false, "postcss": false, "minified": false },
   "compileType": "miniprogram"
 }
