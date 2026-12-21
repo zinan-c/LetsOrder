@@ -55,6 +55,7 @@ async fn main() -> anyhow::Result<()> {
             db::cloudbase_auth::reconcile_system_admin_credential(&rpc, &config.admin_password)
                 .await
                 .context("CloudBase auth migration is not ready")?;
+            spawn_cloudbase_expiry_job(rpc.clone());
             routes::cloudbase::router(rpc)
         }
     }
@@ -112,6 +113,20 @@ fn spawn_expired_gathering_lock_job(
                 services::gathering_service::cleanup_deleted_photo_files(&pool, 20).await
             {
                 tracing::warn!(error = %error, "failed to clean up deleted photo files");
+            }
+        }
+    });
+}
+
+fn spawn_cloudbase_expiry_job(rpc: db::cloudbase_rpc::CloudbaseRpc) {
+    tokio::spawn(async move {
+        let mut interval = time::interval(time::Duration::from_secs(600));
+        loop {
+            interval.tick().await;
+            match db::cloudbase_review::lock_expired(&rpc, 10).await {
+                Ok(count) if count > 0 => tracing::info!(count, "auto locked expired gatherings"),
+                Ok(_) => {}
+                Err(error) => tracing::warn!(%error, "failed to auto lock expired gatherings"),
             }
         }
     });

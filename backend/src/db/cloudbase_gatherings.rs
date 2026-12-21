@@ -37,6 +37,9 @@ pub(crate) fn decode<T: DeserializeOwned>(value: Value) -> AppResult<T> {
                 "error": "only active gatherings can be locked"
             })),
             "invalid_rating" => AppError::Validation("rating must be between 1 and 5".into()),
+            "invalid_claim" => AppError::Conflict(json!({
+                "error": "host claim token is invalid or already used"
+            })),
             _ => AppError::Cloudbase,
         });
     }

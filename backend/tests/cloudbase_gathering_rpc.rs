@@ -206,6 +206,94 @@ async fn admin_creates_invite_and_member_joins_with_access_control() {
         .await
         .unwrap();
     assert!(logs.as_array().unwrap().len() >= 4);
+    let claimed: Value =
+        sqlx::query_scalar("SELECT public.letsorder_gathering_claim_host($1,$2,$3,$4)")
+            .bind(&user_token)
+            .bind(&gathering_id)
+            .bind("token-hash")
+            .bind(Uuid::new_v4().to_string())
+            .fetch_one(&mut *tx)
+            .await
+            .unwrap();
+    assert_eq!(claimed["role"], "host");
+    assert_eq!(claimed["id"], registered["participant"]["id"]);
+    let repeat_claim: Value =
+        sqlx::query_scalar("SELECT public.letsorder_gathering_claim_host($1,$2,$3,$4)")
+            .bind(&user_token)
+            .bind(&gathering_id)
+            .bind("token-hash")
+            .bind(Uuid::new_v4().to_string())
+            .fetch_one(&mut *tx)
+            .await
+            .unwrap();
+    assert_eq!(repeat_claim["error"], "invalid_claim");
+    let reopened: Value =
+        sqlx::query_scalar("SELECT public.letsorder_gathering_update_deadline($1,$2,$3,$4,$5)")
+            .bind(&user_token)
+            .bind(&gathering_id)
+            .bind(Utc::now() + Duration::hours(3))
+            .bind(Uuid::new_v4().to_string())
+            .bind(Uuid::new_v4().to_string())
+            .fetch_one(&mut *tx)
+            .await
+            .unwrap();
+    assert_eq!(reopened["status"], "active");
+    let archived: Value = sqlx::query_scalar("SELECT public.letsorder_gathering_archive($1,$2,$3)")
+        .bind(&user_token)
+        .bind(&gathering_id)
+        .bind(Uuid::new_v4().to_string())
+        .fetch_one(&mut *tx)
+        .await
+        .unwrap();
+    assert_eq!(archived["status"], "archived");
+    let after_archive: Value =
+        sqlx::query_scalar("SELECT public.letsorder_gathering_update_deadline($1,$2,$3,$4,$5)")
+            .bind(&user_token)
+            .bind(&gathering_id)
+            .bind(Utc::now() + Duration::hours(4))
+            .bind(Uuid::new_v4().to_string())
+            .bind(Uuid::new_v4().to_string())
+            .fetch_one(&mut *tx)
+            .await
+            .unwrap();
+    assert_eq!(after_archive["error"], "archived_gathering");
+    tx.rollback().await.unwrap();
+}
+
+#[tokio::test]
+async fn expired_gathering_is_locked_once() {
+    let pool = db::connect_test_database().await.unwrap();
+    let mut tx = pool.begin().await.unwrap();
+    sqlx::query("SET LOCAL request.jwt.claims = '{\"role\":\"service_role\"}'")
+        .execute(&mut *tx)
+        .await
+        .unwrap();
+    let gathering_id = Uuid::new_v4().to_string();
+    sqlx::query("INSERT INTO gatherings (id,title,invite_code,status,expires_at) VALUES ($1,$2,$3,'active',$4)")
+        .bind(&gathering_id)
+        .bind("Expired")
+        .bind("expired")
+        .bind(Utc::now() - Duration::minutes(1))
+        .execute(&mut *tx)
+        .await
+        .unwrap();
+    let first: i32 = sqlx::query_scalar("SELECT public.letsorder_gathering_lock_expired($1)")
+        .bind(10_i32)
+        .fetch_one(&mut *tx)
+        .await
+        .unwrap();
+    let second: i32 = sqlx::query_scalar("SELECT public.letsorder_gathering_lock_expired($1)")
+        .bind(10_i32)
+        .fetch_one(&mut *tx)
+        .await
+        .unwrap();
+    assert_eq!((first, second), (1, 0));
+    let status: String = sqlx::query_scalar("SELECT status FROM gatherings WHERE id = $1")
+        .bind(&gathering_id)
+        .fetch_one(&mut *tx)
+        .await
+        .unwrap();
+    assert_eq!(status, "locked");
     tx.rollback().await.unwrap();
 }
 

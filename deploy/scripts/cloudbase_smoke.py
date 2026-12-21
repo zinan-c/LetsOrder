@@ -103,6 +103,17 @@ def main():
     assert ratings[0]["rating_count"] == 1
     assert len(request(base, "GET", f"/api/gatherings/{gathering['id']}/activity-logs",
                        token=guest_token)["activity_logs"]) >= 4
+    claimed = request(base, "POST", f"/api/gatherings/{gathering['id']}/host/claim",
+                      {"claim_token": created["access_token"]}, guest_token)["participant"]
+    assert claimed["role"] == "host"
+    request(base, "POST", f"/api/gatherings/{gathering['id']}/host/claim",
+            {"claim_token": created["access_token"]}, guest_token, 409)
+    reopened = request(base, "PATCH", f"/api/gatherings/{gathering['id']}",
+                       {"expires_at": expires_at}, guest_token)["gathering"]
+    assert reopened["status"] == "active"
+    archived = request(base, "DELETE", f"/api/gatherings/{gathering['id']}",
+                       token=guest_token)["gathering"]
+    assert archived["status"] == "archived"
 
     logged_in = request(base, "POST", "/api/auth/login", {
         "username": guest["user"]["username"],
@@ -112,7 +123,7 @@ def main():
     request(base, "POST", "/api/auth/logout", token=logged_in["token"], expected=204)
     request(base, "GET", "/api/auth/me", token=logged_in["token"], expected=401)
 
-    print("CloudBase shared-PG HTTP flow passed (auth, gathering, menu, rating)")
+    print("CloudBase shared-PG HTTP flow passed (auth, gathering, menu, rating, lifecycle)")
     print(f"test gathering id: {gathering['id']}")
     print(f"test invite code: {gathering['invite_code']}")
     print(f"test account id: {guest['user']['id']}")

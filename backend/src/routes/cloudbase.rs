@@ -16,8 +16,8 @@ use crate::{
     },
     errors::{AppError, AppResult},
     models::{
-        CreateGatheringRequest, CreateMenuItemRequest, LoginRequest, RateMenuItemRequest,
-        RegisterRequest, UpdateMenuItemRequest,
+        ClaimHostRequest, CreateGatheringRequest, CreateMenuItemRequest, LoginRequest,
+        RateMenuItemRequest, RegisterRequest, UpdateGatheringRequest, UpdateMenuItemRequest,
     },
     routes::{LoginRateLimiter, RegisterRateLimiter},
 };
@@ -47,8 +47,17 @@ pub fn router(rpc: CloudbaseRpc) -> Router {
             get(list_gatherings).post(create_gathering),
         )
         .route("/api/gatherings/active", get(list_active_gatherings))
-        .route("/api/gatherings/{invite_code}", get(get_gathering))
+        .route(
+            "/api/gatherings/{identifier}",
+            get(get_gathering)
+                .patch(update_gathering)
+                .delete(archive_gathering),
+        )
         .route("/api/gatherings/{gathering_id}/lock", post(lock_gathering))
+        .route(
+            "/api/gatherings/{gathering_id}/host/claim",
+            post(claim_host),
+        )
         .route(
             "/api/gatherings/{gathering_id}/participants",
             get(list_participants),
@@ -222,6 +231,48 @@ async fn lock_gathering(
     let gathering =
         cloudbase_review::lock(&state.rpc, bearer_token(&headers)?, gathering_id).await?;
     Ok(Json(json!({ "gathering": gathering })))
+}
+
+async fn update_gathering(
+    State(state): State<CloudbaseState>,
+    Path(gathering_id): Path<Uuid>,
+    headers: HeaderMap,
+    Json(payload): Json<UpdateGatheringRequest>,
+) -> AppResult<Json<Value>> {
+    let gathering = cloudbase_review::update_deadline(
+        &state.rpc,
+        bearer_token(&headers)?,
+        gathering_id,
+        payload.expires_at,
+    )
+    .await?;
+    Ok(Json(json!({ "gathering": gathering })))
+}
+
+async fn archive_gathering(
+    State(state): State<CloudbaseState>,
+    Path(gathering_id): Path<Uuid>,
+    headers: HeaderMap,
+) -> AppResult<Json<Value>> {
+    let gathering =
+        cloudbase_review::archive(&state.rpc, bearer_token(&headers)?, gathering_id).await?;
+    Ok(Json(json!({ "gathering": gathering })))
+}
+
+async fn claim_host(
+    State(state): State<CloudbaseState>,
+    Path(gathering_id): Path<Uuid>,
+    headers: HeaderMap,
+    Json(payload): Json<ClaimHostRequest>,
+) -> AppResult<Json<Value>> {
+    let participant = cloudbase_review::claim_host(
+        &state.rpc,
+        bearer_token(&headers)?,
+        gathering_id,
+        &payload.claim_token,
+    )
+    .await?;
+    Ok(Json(json!({ "participant": participant })))
 }
 
 async fn list_participants(
