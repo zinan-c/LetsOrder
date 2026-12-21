@@ -69,6 +69,22 @@ async fn main() -> anyhow::Result<()> {
             db::cloudbase_auth::reconcile_system_admin_credential(&rpc, &config.admin_password)
                 .await
                 .context("CloudBase auth migration is not ready")?;
+            let expiry_probe: serde_json::Value = rpc
+                .call(
+                    "letsorder_gathering_sync_expired",
+                    &serde_json::json!({
+                        "p_token": "",
+                        "p_identifier": "",
+                        "p_by_id": false,
+                        "p_log_id": "00000000-0000-0000-0000-000000000000",
+                    }),
+                )
+                .await
+                .context("CloudBase expiry migration is not ready")?;
+            anyhow::ensure!(
+                expiry_probe == serde_json::json!({ "error": "unauthorized" }),
+                "unexpected CloudBase expiry probe result"
+            );
             routes::cloudbase::router(rpc, photos_enabled)
         }
     }
