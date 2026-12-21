@@ -88,6 +88,21 @@ def main():
     assert updated["revision"] == 2
     conflict = request(base, "PATCH", f"/api/menu-items/{item['id']}", update, guest_token, 409)
     assert conflict["latest_menu_item"]["revision"] == 2
+    request(base, "GET", f"/api/gatherings/{gathering['id']}/menu-ratings",
+            token=guest_token, expected=403)
+    assert len(request(base, "GET", f"/api/gatherings/{gathering['id']}/participants",
+                       token=guest_token)["participants"]) == 2
+    locked = request(base, "POST", f"/api/gatherings/{gathering['id']}/lock",
+                     token=admin_token)["gathering"]
+    assert locked["status"] == "locked"
+    rating = request(base, "POST", f"/api/menu-items/{item['id']}/rating",
+                     {"rating": 4}, guest_token)["rating"]
+    assert rating["my_rating"] == 4
+    ratings = request(base, "GET", f"/api/gatherings/{gathering['id']}/menu-ratings",
+                      token=guest_token)["ratings"]
+    assert ratings[0]["rating_count"] == 1
+    assert len(request(base, "GET", f"/api/gatherings/{gathering['id']}/activity-logs",
+                       token=guest_token)["activity_logs"]) >= 4
 
     logged_in = request(base, "POST", "/api/auth/login", {
         "username": guest["user"]["username"],
@@ -97,7 +112,7 @@ def main():
     request(base, "POST", "/api/auth/logout", token=logged_in["token"], expected=204)
     request(base, "GET", "/api/auth/me", token=logged_in["token"], expected=401)
 
-    print("CloudBase shared-PG HTTP flow passed")
+    print("CloudBase shared-PG HTTP flow passed (auth, gathering, menu, rating)")
     print(f"test gathering id: {gathering['id']}")
     print(f"test invite code: {gathering['invite_code']}")
     print(f"test account id: {guest['user']['id']}")

@@ -10,11 +10,14 @@ use serde_json::{Value, json};
 use uuid::Uuid;
 
 use crate::{
-    db::{cloudbase_auth, cloudbase_gatherings, cloudbase_menu, cloudbase_rpc::CloudbaseRpc},
+    db::{
+        cloudbase_auth, cloudbase_gatherings, cloudbase_menu, cloudbase_review,
+        cloudbase_rpc::CloudbaseRpc,
+    },
     errors::{AppError, AppResult},
     models::{
-        CreateGatheringRequest, CreateMenuItemRequest, LoginRequest, RegisterRequest,
-        UpdateMenuItemRequest,
+        CreateGatheringRequest, CreateMenuItemRequest, LoginRequest, RateMenuItemRequest,
+        RegisterRequest, UpdateMenuItemRequest,
     },
     routes::{LoginRateLimiter, RegisterRateLimiter},
 };
@@ -45,6 +48,19 @@ pub fn router(rpc: CloudbaseRpc) -> Router {
         )
         .route("/api/gatherings/active", get(list_active_gatherings))
         .route("/api/gatherings/{invite_code}", get(get_gathering))
+        .route("/api/gatherings/{gathering_id}/lock", post(lock_gathering))
+        .route(
+            "/api/gatherings/{gathering_id}/participants",
+            get(list_participants),
+        )
+        .route(
+            "/api/gatherings/{gathering_id}/activity-logs",
+            get(list_activity_logs),
+        )
+        .route(
+            "/api/gatherings/{gathering_id}/menu-ratings",
+            get(list_ratings),
+        )
         .route(
             "/api/gatherings/invite/{invite_code}/participants",
             post(join_gathering),
@@ -54,6 +70,7 @@ pub fn router(rpc: CloudbaseRpc) -> Router {
             get(list_menu_items).post(create_menu_item),
         )
         .route("/api/menu-items/{item_id}", patch(update_menu_item))
+        .route("/api/menu-items/{item_id}/rating", post(rate_menu_item))
         .fallback(not_implemented)
         .with_state(state)
 }
@@ -195,6 +212,58 @@ async fn update_menu_item(
     let item =
         cloudbase_menu::update(&state.rpc, bearer_token(&headers)?, item_id, payload).await?;
     Ok(Json(json!({ "menu_item": item })))
+}
+
+async fn lock_gathering(
+    State(state): State<CloudbaseState>,
+    Path(gathering_id): Path<Uuid>,
+    headers: HeaderMap,
+) -> AppResult<Json<Value>> {
+    let gathering =
+        cloudbase_review::lock(&state.rpc, bearer_token(&headers)?, gathering_id).await?;
+    Ok(Json(json!({ "gathering": gathering })))
+}
+
+async fn list_participants(
+    State(state): State<CloudbaseState>,
+    Path(gathering_id): Path<Uuid>,
+    headers: HeaderMap,
+) -> AppResult<Json<Value>> {
+    let participants =
+        cloudbase_review::participants(&state.rpc, bearer_token(&headers)?, gathering_id).await?;
+    Ok(Json(json!({ "participants": participants })))
+}
+
+async fn list_activity_logs(
+    State(state): State<CloudbaseState>,
+    Path(gathering_id): Path<Uuid>,
+    headers: HeaderMap,
+) -> AppResult<Json<Value>> {
+    let activity_logs =
+        cloudbase_review::activity_logs(&state.rpc, bearer_token(&headers)?, gathering_id).await?;
+    Ok(Json(json!({ "activity_logs": activity_logs })))
+}
+
+async fn list_ratings(
+    State(state): State<CloudbaseState>,
+    Path(gathering_id): Path<Uuid>,
+    headers: HeaderMap,
+) -> AppResult<Json<Value>> {
+    let ratings =
+        cloudbase_review::ratings(&state.rpc, bearer_token(&headers)?, gathering_id).await?;
+    Ok(Json(json!({ "ratings": ratings })))
+}
+
+async fn rate_menu_item(
+    State(state): State<CloudbaseState>,
+    Path(item_id): Path<Uuid>,
+    headers: HeaderMap,
+    Json(payload): Json<RateMenuItemRequest>,
+) -> AppResult<Json<Value>> {
+    let rating =
+        cloudbase_review::rate(&state.rpc, bearer_token(&headers)?, item_id, payload.rating)
+            .await?;
+    Ok(Json(json!({ "rating": rating })))
 }
 
 async fn not_implemented() -> (StatusCode, Json<Value>) {

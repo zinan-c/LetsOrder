@@ -30,6 +30,13 @@ pub(crate) fn decode<T: DeserializeOwned>(value: Value) -> AppResult<T> {
                 "error": "menu item was updated by someone else",
                 "latest_menu_item": value.get("latest_menu_item"),
             })),
+            "archived_gathering" => AppError::Conflict(json!({
+                "error": "archived gatherings cannot be locked"
+            })),
+            "already_locked" => AppError::Conflict(json!({
+                "error": "only active gatherings can be locked"
+            })),
+            "invalid_rating" => AppError::Validation("rating must be between 1 and 5".into()),
             _ => AppError::Cloudbase,
         });
     }

@@ -158,6 +158,54 @@ async fn admin_creates_invite_and_member_joins_with_access_control() {
         .await
         .unwrap();
     assert_eq!(items[0]["revision"], 2);
+    let before_lock: Value = sqlx::query_scalar("SELECT public.letsorder_rating_list($1,$2)")
+        .bind(&user_token)
+        .bind(&gathering_id)
+        .fetch_one(&mut *tx)
+        .await
+        .unwrap();
+    assert_eq!(before_lock["error"], "forbidden");
+    let locked: Value = sqlx::query_scalar("SELECT public.letsorder_gathering_lock($1,$2,$3)")
+        .bind(&admin_token)
+        .bind(&gathering_id)
+        .bind(Uuid::new_v4().to_string())
+        .fetch_one(&mut *tx)
+        .await
+        .unwrap();
+    assert_eq!(locked["status"], "locked");
+    let rating: Value = sqlx::query_scalar("SELECT public.letsorder_rating_rate($1,$2,$3,$4,$5)")
+        .bind(&user_token)
+        .bind(&item_id)
+        .bind(4_i64)
+        .bind(Uuid::new_v4().to_string())
+        .bind(Uuid::new_v4().to_string())
+        .fetch_one(&mut *tx)
+        .await
+        .unwrap();
+    assert_eq!(rating["average_rating"], 4.0);
+    assert_eq!(rating["my_rating"], 4);
+    let ratings: Value = sqlx::query_scalar("SELECT public.letsorder_rating_list($1,$2)")
+        .bind(&user_token)
+        .bind(&gathering_id)
+        .fetch_one(&mut *tx)
+        .await
+        .unwrap();
+    assert_eq!(ratings[0]["rating_count"], 1);
+    let participants: Value =
+        sqlx::query_scalar("SELECT public.letsorder_gathering_participants($1,$2)")
+            .bind(&user_token)
+            .bind(&gathering_id)
+            .fetch_one(&mut *tx)
+            .await
+            .unwrap();
+    assert_eq!(participants.as_array().unwrap().len(), 2);
+    let logs: Value = sqlx::query_scalar("SELECT public.letsorder_gathering_activity_logs($1,$2)")
+        .bind(&user_token)
+        .bind(&gathering_id)
+        .fetch_one(&mut *tx)
+        .await
+        .unwrap();
+    assert!(logs.as_array().unwrap().len() >= 4);
     tx.rollback().await.unwrap();
 }
 

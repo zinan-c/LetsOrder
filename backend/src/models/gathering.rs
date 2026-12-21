@@ -127,7 +127,7 @@ pub struct RateMenuItemRequest {
     pub rating: i64,
 }
 
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct MenuItemRatingSummary {
     pub menu_item_id: Uuid,
     pub average_rating: Option<f64>,
@@ -149,7 +149,7 @@ pub struct DishRecommendation {
     pub last_made_at: DateTime<Utc>,
 }
 
-#[derive(Debug, Clone, Serialize, sqlx::FromRow)]
+#[derive(Debug, Clone, Serialize, Deserialize, sqlx::FromRow)]
 pub struct ActivityLog {
     pub id: Uuid,
     pub gathering_id: Uuid,
