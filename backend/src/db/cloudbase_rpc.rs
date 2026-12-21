@@ -21,6 +21,17 @@ pub enum RpcError {
 }
 
 impl CloudbaseRpc {
+    pub fn from_env() -> anyhow::Result<Self> {
+        let env_id = std::env::var("CLOUDBASE_ENV_ID")
+            .map_err(|_| anyhow::anyhow!("CLOUDBASE_ENV_ID is required for CloudBase RPC"))?;
+        let api_key = std::env::var("CLOUDBASE_API_KEY")
+            .map_err(|_| anyhow::anyhow!("CLOUDBASE_API_KEY is required for CloudBase RPC"))?;
+        if api_key.trim().is_empty() {
+            anyhow::bail!("CLOUDBASE_API_KEY must not be empty");
+        }
+        Self::new(&env_id, api_key).map_err(Into::into)
+    }
+
     pub fn new(env_id: &str, api_key: String) -> Result<Self, RpcError> {
         if env_id.is_empty()
             || !env_id
