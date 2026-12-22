@@ -7,10 +7,11 @@ import { listDishRecommendations, type MenuDraft } from '../api/gatherings'
 const statuses: MenuItemStatus[] = ['planned', 'prepared', 'done', 'cancelled']
 const labels = ['Planned', 'Prepared', 'Done', 'Cancelled']
 
-export function DishEditor({ item, defaultOwner, ownerOptions, busy, onCancel, onSave }: {
+export function DishEditor({ item, defaultOwner, ownerOptions, inline = false, busy, onCancel, onSave }: {
   item: MenuItem | null
   defaultOwner: string
   ownerOptions: string[]
+  inline?: boolean
   busy: boolean
   onCancel: () => void
   onSave: (draft: MenuDraft) => void
@@ -59,7 +60,7 @@ export function DishEditor({ item, defaultOwner, ownerOptions, busy, onCancel, o
   const categories = category && !categoryOptions.includes(category) ? [...categoryOptions, category] : categoryOptions
   const units = unit && !unitOptions.includes(unit) ? [...unitOptions, unit] : unitOptions
   const owners = Array.from(new Set([...ownerOptions, owner].filter(value => value && value !== 'suite-admin')))
-  return <View className='section-card'>
+  return <View className={inline ? 'dish-editor-inline' : 'section-card'}>
     <Text className='card-kicker'>Menu workspace</Text>
     <Text className='section-title'>{item ? 'Edit item' : 'Add dish'}</Text>
     <View className='field-group'><Text className='field-label'>Dish name</Text><Input className='field' value={name} placeholder='Dish name' onInput={e => setName(e.detail.value)} /></View>

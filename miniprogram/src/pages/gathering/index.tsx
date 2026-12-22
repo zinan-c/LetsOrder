@@ -100,7 +100,7 @@ export default function GatheringPage() {
     getUser()?.display_name,
     editing?.owner_name,
   ].filter((name): name is string => Boolean(name && name !== 'suite-admin'))))
-  const filtered = items.filter(item => (statusFilter === 'all' || item.status === statusFilter) && (categoryFilter === 'All' || (item.category || 'Other') === categoryFilter)).sort((a, b) => Number(a.status === 'cancelled') - Number(b.status === 'cancelled'))
+  const filtered = items.filter(item => editing?.id === item.id || ((statusFilter === 'all' || item.status === statusFilter) && (categoryFilter === 'All' || (item.category || 'Other') === categoryFilter))).sort((a, b) => Number(a.status === 'cancelled') - Number(b.status === 'cancelled'))
   return <PageShell eyebrow={`Menu workspace · ${code}`} title={gathering?.title || 'Menu workspace'} description='Add dishes, claim prep work, and keep the family menu tidy before it locks.'>
     {error && <Notice message={error} />}
     {feedback && <Text className='success'>{feedback}</Text>}
@@ -127,18 +127,7 @@ export default function GatheringPage() {
         <Button className='button' disabled={!editable || !participant} onClick={() => setEditing(null)}>{gathering.status === 'archived' ? 'Gathering archived' : !editable ? 'Menu locked' : 'Add dish'}</Button>
         {editable && !participant && getUser()?.role === 'admin' && <Text className='muted'>Admin can manage this gathering, but dishes must be edited by participants.</Text>}
       </View>}
-      {conflict && <View className='section-card'>
-        <Text className='card-kicker'>Conflict detected</Text><Text className='section-title'>This dish changed while you were editing</Text>
-        <Text className='body-copy'>Review the latest version or overwrite it with your changes.</Text>
-        <View className='menu-row'><Text className='field-label'>Latest</Text><Text>{conflict.latest.name} · {conflict.latest.quantity} {conflict.latest.unit} · {conflict.latest.status}</Text></View>
-        <View className='menu-row'><Text className='field-label'>Your change</Text><Text>{conflict.draft.name} · {conflict.draft.quantity} {conflict.draft.unit} · {conflict.draft.status}</Text></View>
-        <View className='action-row'>
-          <Button className='button' onClick={() => { setEditing(conflict.latest); setConflict(null); setError('Loaded the latest dish. Review it before saving.') }}>Use latest</Button>
-          <Button className='button danger' disabled={busy} onClick={() => void useMine()}>{busy ? 'Saving...' : 'Use mine'}</Button>
-          <Button className='button ghost' onClick={() => setConflict(null)}>Cancel</Button>
-        </View>
-      </View>}
-      {editing !== undefined && <View style={{ display: conflict ? 'none' : 'block' }}><DishEditor item={editing} defaultOwner={getUser()?.display_name || ''} ownerOptions={ownerOptions} busy={busy} onCancel={() => setEditing(undefined)} onSave={draft => void save(draft)} /></View>}
+      {editing === null && <DishEditor item={null} defaultOwner={getUser()?.display_name || ''} ownerOptions={ownerOptions} busy={busy} onCancel={() => setEditing(undefined)} onSave={draft => void save(draft)} />}
       {filtered.map(item => <View className='dish-card' key={item.id}>
         <Text className='card-kicker'>{item.category || 'Other'}</Text>
         <Text className='dish-name'>{item.name}</Text>
@@ -147,8 +136,22 @@ export default function GatheringPage() {
         {item.note && <Text className='muted'>{item.note}</Text>}
         <View className='action-row'><StatusPill status={item.status} />
           {item.reference_url && <Button className='button small secondary' onClick={() => void copyReference(item.reference_url || '')}>Ref Link</Button>}
-          {editable && participant && <Button className='button small ghost' onClick={() => setEditing(item)}>Edit item</Button>}
+          {editable && participant && <Button className='button small ghost' onClick={() => { setEditing(editing?.id === item.id ? undefined : item); setConflict(null) }}>{editing?.id === item.id ? 'Close editor' : 'Edit item'}</Button>}
         </View>
+        {editing?.id === item.id && <View>
+          {conflict && <View className='dish-editor-inline'>
+            <Text className='card-kicker'>Conflict detected</Text><Text className='section-title'>This dish changed while you were editing</Text>
+            <Text className='body-copy'>Review the latest version or overwrite it with your changes.</Text>
+            <View className='menu-row'><Text className='field-label'>Latest</Text><Text>{conflict.latest.name} · {conflict.latest.quantity} {conflict.latest.unit} · {conflict.latest.status}</Text></View>
+            <View className='menu-row'><Text className='field-label'>Your change</Text><Text>{conflict.draft.name} · {conflict.draft.quantity} {conflict.draft.unit} · {conflict.draft.status}</Text></View>
+            <View className='action-row'>
+              <Button className='button' onClick={() => { setEditing(conflict.latest); setConflict(null); setError('Loaded the latest dish. Review it before saving.') }}>Use latest</Button>
+              <Button className='button danger' disabled={busy} onClick={() => void useMine()}>{busy ? 'Saving...' : 'Use mine'}</Button>
+              <Button className='button ghost' onClick={() => setConflict(null)}>Cancel</Button>
+            </View>
+          </View>}
+          <View style={{ display: conflict ? 'none' : 'block' }}><DishEditor item={editing} defaultOwner={getUser()?.display_name || ''} ownerOptions={ownerOptions} inline busy={busy} onCancel={() => setEditing(undefined)} onSave={draft => void save(draft)} /></View>
+        </View>}
       </View>)}
       {filtered.length === 0 && <Text className='empty-note'>No dishes match these filters.</Text>}
       <Button className='button ghost' onClick={() => void refresh()}>Refresh menu</Button>
