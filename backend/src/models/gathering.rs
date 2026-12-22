@@ -135,7 +135,7 @@ pub struct MenuItemRatingSummary {
     pub my_rating: Option<i64>,
 }
 
-#[derive(Debug, Clone, Serialize, sqlx::FromRow)]
+#[derive(Debug, Clone, Serialize, Deserialize, sqlx::FromRow)]
 pub struct DishRecommendation {
     pub dish_key: String,
     pub name: String,

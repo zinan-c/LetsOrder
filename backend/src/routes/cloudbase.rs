@@ -3,11 +3,12 @@
 use axum::{
     Json, Router,
     body::Body,
-    extract::{DefaultBodyLimit, Multipart, Path, State},
+    extract::{DefaultBodyLimit, Multipart, Path, Query, State},
     http::{HeaderMap, StatusCode, header},
     response::{IntoResponse, Response},
     routing::{get, patch, post},
 };
+use serde::Deserialize;
 use serde_json::{Value, json};
 use uuid::Uuid;
 
@@ -18,9 +19,9 @@ use crate::{
     },
     errors::{AppError, AppResult},
     models::{
-        ClaimHostRequest, CreateGatheringRequest, CreateMenuItemRequest, LoginRequest,
-        RateMenuItemRequest, RegisterRequest, UpdateGatheringRequest, UpdateMenuItemRequest,
-        UpdatePhotoRequest,
+        ClaimHostRequest, CreateGatheringRequest, CreateMenuItemRequest, DishRecommendation,
+        LoginRequest, RateMenuItemRequest, RegisterRequest, UpdateAccountRequest,
+        UpdateGatheringRequest, UpdateMemberRequest, UpdateMenuItemRequest, UpdatePhotoRequest,
     },
     routes::{LoginRateLimiter, RegisterRateLimiter},
 };
@@ -47,6 +48,13 @@ pub fn router(rpc: CloudbaseRpc, photos_enabled: bool) -> Router {
         .route("/api/auth/register", post(register))
         .route("/api/auth/me", get(me))
         .route("/api/auth/logout", post(logout))
+        .route("/api/auth/account", patch(update_account))
+        .route("/api/auth/members", get(list_members))
+        .route("/api/auth/members/{user_id}", patch(update_member))
+        .route(
+            "/api/chefs/{chef_name}/dish-recommendations",
+            get(list_dish_recommendations),
+        )
         .route(
             "/api/gatherings",
             get(list_gatherings).post(create_gathering),
@@ -162,6 +170,61 @@ async fn me(State(state): State<CloudbaseState>, headers: HeaderMap) -> AppResul
 async fn logout(State(state): State<CloudbaseState>, headers: HeaderMap) -> AppResult<StatusCode> {
     cloudbase_auth::logout(&state.rpc, bearer_token(&headers)?).await?;
     Ok(StatusCode::NO_CONTENT)
+}
+
+async fn update_account(
+    State(state): State<CloudbaseState>,
+    headers: HeaderMap,
+    Json(payload): Json<UpdateAccountRequest>,
+) -> AppResult<Json<Value>> {
+    let user = cloudbase_auth::update_account(&state.rpc, bearer_token(&headers)?, payload).await?;
+    Ok(Json(json!({ "user": user })))
+}
+
+async fn list_members(
+    State(state): State<CloudbaseState>,
+    headers: HeaderMap,
+) -> AppResult<Json<Value>> {
+    let members = cloudbase_auth::list_members(&state.rpc, bearer_token(&headers)?).await?;
+    Ok(Json(json!({ "members": members })))
+}
+
+async fn update_member(
+    State(state): State<CloudbaseState>,
+    Path(user_id): Path<Uuid>,
+    headers: HeaderMap,
+    Json(payload): Json<UpdateMemberRequest>,
+) -> AppResult<Json<Value>> {
+    let member =
+        cloudbase_auth::update_member(&state.rpc, bearer_token(&headers)?, user_id, payload)
+            .await?;
+    Ok(Json(json!({ "member": member })))
+}
+
+#[derive(Deserialize)]
+struct RecommendationQuery {
+    limit: Option<i64>,
+}
+
+async fn list_dish_recommendations(
+    State(state): State<CloudbaseState>,
+    Path(chef_name): Path<String>,
+    Query(query): Query<RecommendationQuery>,
+    headers: HeaderMap,
+) -> AppResult<Json<Value>> {
+    let result: Value = state
+        .rpc
+        .call(
+            "letsorder_chef_recommendations",
+            &json!({
+                "p_token": bearer_token(&headers)?,
+                "p_chef_name": chef_name,
+                "p_limit": query.limit.unwrap_or(8).clamp(1, 24),
+            }),
+        )
+        .await?;
+    let recommendations: Vec<DishRecommendation> = cloudbase_gatherings::decode(result)?;
+    Ok(Json(json!({ "recommendations": recommendations })))
 }
 
 async fn list_gatherings(

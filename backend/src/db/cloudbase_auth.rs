@@ -10,9 +10,13 @@ use crate::{
         hash_password, random_password, slugify_username, validate_display_name, verify_password,
     },
     errors::{AppError, AppResult},
-    models::{AuthResponse, LoginRequest, Participant, RegisterRequest, User},
+    models::{
+        AuthResponse, LoginRequest, Participant, RegisterRequest, UpdateAccountRequest,
+        UpdateMemberRequest, User,
+    },
 };
 
+use super::cloudbase_gatherings::decode;
 use super::cloudbase_rpc::CloudbaseRpc;
 
 #[derive(Deserialize)]
@@ -116,6 +120,75 @@ pub async fn logout(rpc: &CloudbaseRpc, token: &str) -> AppResult<()> {
         .call("letsorder_auth_logout", &json!({ "p_token": token.trim() }))
         .await?;
     Ok(())
+}
+
+fn account_changes(display_name: Option<&str>, password: Option<&str>) -> AppResult<()> {
+    if let Some(name) = display_name.map(str::trim).filter(|name| !name.is_empty()) {
+        validate_display_name(name)?;
+    }
+    if let Some(password) = password
+        && password.len() < 8
+    {
+        return Err(AppError::Validation(
+            "password must be at least 8 characters".into(),
+        ));
+    }
+    Ok(())
+}
+
+pub async fn update_account(
+    rpc: &CloudbaseRpc,
+    token: &str,
+    payload: UpdateAccountRequest,
+) -> AppResult<User> {
+    account_changes(payload.display_name.as_deref(), payload.password.as_deref())?;
+    let password_hash = match payload.password.as_deref() {
+        Some(password) if !password.is_empty() => Some(hash_password(password).await?),
+        _ => None,
+    };
+    let result: Value = rpc
+        .call(
+            "letsorder_auth_update_account",
+            &json!({
+                "p_token": token,
+                "p_display_name": payload.display_name,
+                "p_password_hash": password_hash,
+            }),
+        )
+        .await?;
+    decode(result)
+}
+
+pub async fn list_members(rpc: &CloudbaseRpc, token: &str) -> AppResult<Vec<User>> {
+    let result: Value = rpc
+        .call("letsorder_auth_list_members", &json!({ "p_token": token }))
+        .await?;
+    decode(result)
+}
+
+pub async fn update_member(
+    rpc: &CloudbaseRpc,
+    token: &str,
+    user_id: Uuid,
+    payload: UpdateMemberRequest,
+) -> AppResult<User> {
+    account_changes(payload.display_name.as_deref(), payload.password.as_deref())?;
+    let password_hash = match payload.password.as_deref() {
+        Some(password) if !password.is_empty() => Some(hash_password(password).await?),
+        _ => None,
+    };
+    let result: Value = rpc
+        .call(
+            "letsorder_auth_update_member",
+            &json!({
+                "p_token": token,
+                "p_user_id": user_id,
+                "p_display_name": payload.display_name,
+                "p_password_hash": password_hash,
+            }),
+        )
+        .await?;
+    decode(result)
 }
 
 pub async fn reconcile_system_admin_credential(
