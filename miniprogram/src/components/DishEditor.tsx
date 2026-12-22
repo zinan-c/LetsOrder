@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react'
 import { Button, Input, Picker, Text, Textarea, View } from '@tarojs/components'
-import type { MenuItem, MenuItemStatus } from '../../../shared/contracts'
-import type { MenuDraft } from '../api/gatherings'
+import type { DishRecommendation, MenuItem, MenuItemStatus } from '../../../shared/contracts'
+import { listDishRecommendations, type MenuDraft } from '../api/gatherings'
 
 const statuses: MenuItemStatus[] = ['planned', 'prepared', 'done', 'cancelled']
 const labels = ['Planned', 'Prepared', 'Done', 'Cancelled']
@@ -21,6 +21,8 @@ export function DishEditor({ item, defaultOwner, busy, onCancel, onSave }: {
   const [referenceUrl, setReferenceUrl] = useState(item?.reference_url || '')
   const [note, setNote] = useState(item?.note || '')
   const [status, setStatus] = useState<MenuItemStatus>(item?.status || 'planned')
+  const [recommendations, setRecommendations] = useState<DishRecommendation[]>([])
+  const [loadingRecommendations, setLoadingRecommendations] = useState(false)
   useEffect(() => {
     setName(item?.name || '')
     setCategory(item?.category || 'Main')
@@ -31,6 +33,25 @@ export function DishEditor({ item, defaultOwner, busy, onCancel, onSave }: {
     setNote(item?.note || '')
     setStatus(item?.status || 'planned')
   }, [item, defaultOwner])
+  useEffect(() => {
+    if (!owner.trim()) { setRecommendations([]); setLoadingRecommendations(false); return }
+    let active = true
+    setLoadingRecommendations(true)
+    const timer = setTimeout(() => {
+      void listDishRecommendations(owner.trim()).then(result => { if (active) setRecommendations(result.recommendations) })
+        .catch(() => { if (active) setRecommendations([]) })
+        .finally(() => { if (active) setLoadingRecommendations(false) })
+    }, 300)
+    return () => { active = false; clearTimeout(timer) }
+  }, [owner])
+  function applyRecommendation(recommendation: DishRecommendation) {
+    setName(recommendation.name)
+    setCategory(recommendation.category || 'Main')
+    setQuantity(String(recommendation.quantity))
+    setUnit(recommendation.unit || '')
+    setReferenceUrl(recommendation.reference_url || '')
+    setNote(recommendation.note || '')
+  }
   const count = Number(quantity)
   const valid = name.trim().length > 0 && Number.isInteger(count) && count > 0
   return <View className='section-card'>
@@ -44,6 +65,12 @@ export function DishEditor({ item, defaultOwner, busy, onCancel, onSave }: {
     <View className='field-group'><Text className='field-label'>Reference link</Text><Input className='field' value={referenceUrl} placeholder='https://...' onInput={e => setReferenceUrl(e.detail.value)} /></View>
     <View className='field-group'><Text className='field-label'>Note</Text><Textarea className='field' value={note} placeholder='Optional notes' onInput={e => setNote(e.detail.value)} /></View>
     <View className='field-group'><Text className='field-label'>Status</Text><Picker mode='selector' range={labels} value={statuses.indexOf(status)} onChange={e => setStatus(statuses[Number(e.detail.value)])}><View className='field picker-field'>{labels[statuses.indexOf(status)]}</View></Picker></View>
+    <View className='field-group'><Text className='card-kicker'>Recommend</Text><Text className='section-title'>{owner.trim() ? `${owner.trim()}'s dishes` : 'Choose a Chef'}</Text>
+      {loadingRecommendations ? <Text className='field-label'>Loading recommendations...</Text> : recommendations.length ? recommendations.map(recommendation => <View className='section-card' key={recommendation.dish_key} onClick={() => applyRecommendation(recommendation)}>
+        <Text className='field-label'>{recommendation.name}</Text><Text className='card-kicker'>{recommendation.category || 'Other'} · {recommendation.quantity} {recommendation.unit || ''}</Text>
+        <Text className='card-kicker'>{recommendation.average_rating ? `★ ${recommendation.average_rating.toFixed(1)} · ${recommendation.rating_count} ratings` : 'No rating yet'}</Text>
+      </View>) : <Text className='field-label'>No previous dishes for this Chef yet.</Text>}
+    </View>
     <View className='action-row'>
       <Button className='button' disabled={busy || !valid} onClick={() => onSave({ name: name.trim(), category: category.trim(), quantity: count, unit: unit.trim(), owner_name: owner.trim(), reference_url: referenceUrl.trim(), note: note.trim(), status })}>{busy ? 'Saving...' : 'Save item'}</Button>
       <Button className='button ghost' disabled={busy} onClick={onCancel}>Cancel</Button>

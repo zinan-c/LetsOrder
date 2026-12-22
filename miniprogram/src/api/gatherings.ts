@@ -1,4 +1,4 @@
-import type { ActivityLog, Gathering, GatheringListItem, MenuItem, MenuItemRatingSummary, Participant, Photo } from '../../../shared/contracts'
+import type { ActivityLog, DishRecommendation, Gathering, GatheringListItem, MenuItem, MenuItemRatingSummary, Participant, Photo } from '../../../shared/contracts'
 import { apiRequest } from './client'
 
 export const listGatherings = () => apiRequest<{ gatherings: GatheringListItem[] }>('/api/gatherings')
@@ -9,6 +9,8 @@ export const joinByInviteCode = (inviteCode: string) =>
   apiRequest<{ gathering: Gathering; participant: Participant }>(`/api/gatherings/invite/${encodeURIComponent(inviteCode)}/participants`, 'POST', {})
 export const listMenuItems = (gatheringId: string) =>
   apiRequest<{ menu_items: MenuItem[] }>(`/api/gatherings/${encodeURIComponent(gatheringId)}/menu-items`)
+export const listDishRecommendations = (chefName: string, limit = 8) =>
+  apiRequest<{ recommendations: DishRecommendation[] }>(`/api/chefs/${encodeURIComponent(chefName)}/dish-recommendations?limit=${limit}`)
 export const listParticipants = (gatheringId: string) =>
   apiRequest<{ participants: Participant[] }>(`/api/gatherings/${encodeURIComponent(gatheringId)}/participants`)
 export const listActivityLogs = (gatheringId: string) =>

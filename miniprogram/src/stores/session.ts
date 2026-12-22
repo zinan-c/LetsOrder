@@ -10,6 +10,9 @@ export function saveSession(token: string, user: User) {
   Taro.setStorageSync(TOKEN_KEY, token)
   Taro.setStorageSync(USER_KEY, user)
 }
+export function updateStoredUser(user: User) {
+  Taro.setStorageSync(USER_KEY, user)
+}
 export function clearSession() {
   Taro.removeStorageSync(TOKEN_KEY)
   Taro.removeStorageSync(USER_KEY)
