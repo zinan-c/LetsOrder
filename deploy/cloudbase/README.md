@@ -2,7 +2,7 @@
 
 从仓库根目录 `.` 构建，使用根目录的默认 `Dockerfile`；云托管控制台的「目标目录」填 `.`，Dockerfile 名称填 `Dockerfile`。不要将目标目录设为 `backend/`，因为构建需要仓库根目录的 `Cargo.toml` 和 `Cargo.lock`。`backend/Dockerfile` 保留给支持独立指定 Dockerfile 路径且仍使用仓库根目录构建上下文的工具。服务端口与 `PORT` 保持一致，默认 8080。
 
-共享 PG 模式的环境变量：`LETSORDER_DATABASE_BACKEND=cloudbase_rpc`、`CLOUDBASE_ENV_ID`、`CLOUDBASE_APIKEY`（CloudBase 注入）或 `CLOUDBASE_API_KEY`（手动配置）、`LETSORDER_ADMIN_PASSWORD`（至少 12 位）。**不需要 `DATABASE_URL`**。先在同一 CloudBase 环境的 PostgreSQL SQL 编辑器依次应用 `backend/migrations/0001_initial.sql`、`0003_cloudbase_auth_rpc.sql`、`0004_cloudbase_gathering_rpc.sql`、`0005_cloudbase_menu_rpc.sql`、`0006_cloudbase_review_rpc.sql`、`0007_cloudbase_lifecycle_rpc.sql`、`0008_cloudbase_photo_rpc.sql`、`0009_cloudbase_expiry_rpc.sql`；`0002_cloudbase_rpc_probe.sql` 是连接探针，若尚未创建也需应用。云托管启动会调用探针并校准管理员密码，缺少迁移时会明确报错。CloudBase RPC 网关可能不强制执行函数的 `GRANT EXECUTE`，业务函数在函数体内检查 `service_role`。
+共享 PG 模式的环境变量：`LETSORDER_DATABASE_BACKEND=cloudbase_rpc`、`CLOUDBASE_ENV_ID`、`CLOUDBASE_APIKEY`（CloudBase 注入）或 `CLOUDBASE_API_KEY`（手动配置）、`LETSORDER_ADMIN_PASSWORD`（至少 12 位）。**不需要 `DATABASE_URL`**。先在同一 CloudBase 环境的 PostgreSQL SQL 编辑器依次应用 `backend/migrations/0001_initial.sql`、`0003_cloudbase_auth_rpc.sql` 到 `0010_cloudbase_account_recommendations_rpc.sql`；`0002_cloudbase_rpc_probe.sql` 是连接探针，若尚未创建也需应用。现有环境已到 `0009` 时，只需在发布新版后端前执行 `0010`。云托管启动会调用探针并校准管理员密码，缺少迁移时会明确报错。CloudBase RPC 网关可能不强制执行函数的 `GRANT EXECUTE`，业务函数在函数体内检查 `service_role`。
 
 当前共享 PG 路由覆盖登录、注册、会话、聚餐创建与列表、邀请码加入、菜单增改查、锁定与评分、修改截止时间、归档、认领主办人。照片接口需要单独启用；其他尚未迁移的接口返回 HTTP 501。
 

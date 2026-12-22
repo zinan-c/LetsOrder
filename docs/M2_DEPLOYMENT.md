@@ -35,6 +35,6 @@ The importer requires empty business tables and uses one transaction. Copy the o
 
 For a standard or dedicated PostgreSQL instance with a protocol connection string, use `LETSORDER_DATABASE_BACKEND=tcp` and configure `DATABASE_URL` instead. The TCP mode requires a writable persistent upload mount at startup.
 
-The CloudBase RPC routes currently cover the mini program's business APIs. Some Web-only endpoints, including WebSocket and account management, still return 501 in this mode. Keep the existing Web deployment on TCP mode until those routes are migrated. For an initial single-instance release, set the service maximum instance count to one: login throttling is process-local and needs a distributed implementation before scaling horizontally.
+The CloudBase RPC routes cover the mini program's business APIs, account settings, member management, and chef dish recommendations. WebSocket endpoints still return 501 in this mode; keep any Web client that requires WebSocket live updates on TCP mode. For an initial single-instance release, set the service maximum instance count to one: login throttling is process-local and needs a distributed implementation before scaling horizontally.
 
 CloudBase account resources, credentials, AppID association, COS mount and deployment cannot be created from this repository alone. Container build and mounted COS behavior must be verified in the target CloudBase environment.

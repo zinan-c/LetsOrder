@@ -130,11 +130,28 @@ def main():
         "updated_by": guest["participant"]["id"],
         "expected_revision": 1,
         "name": "Updated smoke test dish",
+        "owner_name": f"Smoke Chef {suffix}",
+        "status": "done",
     }
     updated = request(base, "PATCH", f"/api/menu-items/{item['id']}", update, guest_token)["menu_item"]
     assert updated["revision"] == 2
     conflict = request(base, "PATCH", f"/api/menu-items/{item['id']}", update, guest_token, 409)
     assert conflict["latest_menu_item"]["revision"] == 2
+    recommendations = request(base, "GET",
+                              f"/api/chefs/{urllib.parse.quote(update['owner_name'], safe='')}/dish-recommendations",
+                              token=guest_token)["recommendations"]
+    assert len(recommendations) == 1
+    assert recommendations[0]["name"] == update["name"]
+    request(base, "GET", "/api/auth/members", token=guest_token, expected=403)
+    members = request(base, "GET", "/api/auth/members", token=admin_token)["members"]
+    assert any(member["id"] == guest["user"]["id"] for member in members)
+    renamed = request(base, "PATCH", "/api/auth/account",
+                      {"display_name": f"Smoke Guest Updated {suffix}"}, guest_token)["user"]
+    assert renamed["display_name"] == f"Smoke Guest Updated {suffix}"
+    managed = request(base, "PATCH", f"/api/auth/members/{guest['user']['id']}",
+                      {"display_name": f"Smoke Guest Managed {suffix}"}, admin_token)["member"]
+    assert managed["display_name"] == f"Smoke Guest Managed {suffix}"
+    assert request(base, "GET", "/api/auth/me", token=guest_token)["user"]["display_name"] == managed["display_name"]
     request(base, "GET", f"/api/gatherings/{gathering['id']}/menu-ratings",
             token=guest_token, expected=403)
     assert len(request(base, "GET", f"/api/gatherings/{gathering['id']}/participants",
@@ -186,7 +203,7 @@ def main():
     request(base, "POST", "/api/auth/logout", token=logged_in["token"], expected=204)
     request(base, "GET", "/api/auth/me", token=logged_in["token"], expected=401)
 
-    print("CloudBase shared-PG HTTP flow passed (auth, gathering, menu, rating, lifecycle" +
+    print("CloudBase shared-PG HTTP flow passed (auth, account, members, gathering, menu, recommendations, rating, lifecycle" +
           (", photos)" if args.photos else ")"))
     print(f"test gathering id: {gathering['id']}")
     print(f"test invite code: {gathering['invite_code']}")
