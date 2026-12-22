@@ -47,7 +47,7 @@ export default function CreateGatheringPage() {
     catch { setError('Gathering created. Open its host controls below.') }
     finally { setBusy(false) }
   }
-  return <PageShell eyebrow='Gathering menu' title='Create a GATHERING' description='Start a gathering, invite family members, and let everyone help shape the menu before it locks.' section='initiate'>
+  return <PageShell eyebrow='Gathering menu' title='Create a GATHERING' description='Start a gathering, invite family members, and let everyone help shape the menu before it locks.'>
     <View className='field-group'><Text className='field-label'>Gathering title</Text><Input className='field' value={title} placeholder='Saturday hotpot night' onInput={e => setTitle(e.detail.value)} /></View>
     <View className='field-group'><Text className='field-label'>Host name</Text><Input className='field' value={hostName} placeholder='Aunt May' onInput={e => setHostName(e.detail.value)} />{isSystemAdminHostName && <Text className='error'>This is the system administrator account name.</Text>}</View>
     <View className='field-group'><Text className='field-label'>Menu editing expires at</Text><View className='toolbar'>

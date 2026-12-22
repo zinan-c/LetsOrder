@@ -1,11 +1,11 @@
 page { background: #fff8ef; color: #202124; font-size: 28rpx; }
-.page { max-width: 900rpx; min-height: 100vh; margin: 0 auto; padding: 24rpx 24rpx 60rpx; box-sizing: border-box; }
-.site-header { display: flex; align-items: center; justify-content: space-between; gap: 10rpx; padding: 12rpx 0 26rpx; }
+.page { max-width: 900rpx; min-height: 100vh; margin: 0 auto; padding: 24rpx 24rpx calc(160rpx + env(safe-area-inset-bottom)); box-sizing: border-box; }
+.site-header { display: flex; align-items: center; padding: 12rpx 0 26rpx; }
 .brand { flex: 0 0 auto; color: #7c2d12; font-size: 32rpx; font-weight: 900; }
-.site-nav { display: flex; flex-wrap: nowrap; align-items: center; justify-content: flex-end; gap: 8rpx; }
-.nav-link { display: inline-flex; flex: 0 0 auto; align-items: center; justify-content: center; min-height: 54rpx; margin: 0; padding: 0 16rpx; border: 0; border-radius: 999rpx; background: #ffedd5; color: #9a3412; font-size: 22rpx; font-weight: 700; line-height: 1.2; font-family: -apple-system, BlinkMacSystemFont, 'Helvetica Neue', Arial, sans-serif; }
-.nav-link::after, .button::after { border: 0; }
-.nav-link.active { background: #ea580c; color: white; }
+.bottom-nav { position: fixed; z-index: 10; right: 0; bottom: 0; left: 0; display: flex; padding: 12rpx 24rpx calc(12rpx + env(safe-area-inset-bottom)); border-top: 2rpx solid #fed7aa; background: #fffdf9; box-shadow: 0 -8rpx 24rpx rgba(154, 52, 18, 0.08); }
+.bottom-nav-item { flex: 1; margin: 0; padding: 0; border: 0; border-radius: 18rpx; background: transparent; color: #78716c; font-size: 26rpx; font-weight: 700; line-height: 80rpx; }
+.bottom-nav-item::after, .button::after { border: 0; }
+.bottom-nav-item.active { background: #ffedd5; color: #9a3412; }
 .page-card, .section-card { margin-bottom: 24rpx; padding: 32rpx; border: 2rpx solid #fed7aa; border-radius: 32rpx; background: #fffdf9; box-shadow: 0 16rpx 45rpx rgba(154, 52, 18, 0.09); }
 .section-card { border-radius: 24rpx; box-shadow: none; }
 .eyebrow, .card-kicker { display: block; margin-bottom: 12rpx; color: #c2410c; font-size: 22rpx; font-weight: 800; letter-spacing: 2rpx; text-transform: uppercase; }
