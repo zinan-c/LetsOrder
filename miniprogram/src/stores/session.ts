@@ -25,3 +25,9 @@ export function getParticipant(inviteCode: string): Participant | null {
   const user = getUser()
   return user ? Taro.getStorageSync<Participant | null>(`letsorder:participant:${user.id}:${inviteCode}`) || null : null
 }
+export function saveHostClaim(inviteCode: string, token: string) {
+  Taro.setStorageSync(`letsorder:host-claim:${inviteCode}`, token)
+}
+export function getHostClaim(inviteCode: string): string {
+  return Taro.getStorageSync<string>(`letsorder:host-claim:${inviteCode}`) || ''
+}

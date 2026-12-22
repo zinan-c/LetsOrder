@@ -1,13 +1,19 @@
 import { useCallback, useState } from 'react'
 import Taro, { useDidShow, usePullDownRefresh, useRouter, useShareAppMessage } from '@tarojs/taro'
-import { Button, Text, View } from '@tarojs/components'
-import type { Gathering, MenuItem, Participant } from '../../../../shared/contracts'
+import { Button, Picker, Text, View } from '@tarojs/components'
+import type { Gathering, MenuItem, MenuItemStatus, Participant } from '../../../../shared/contracts'
 import { ApiError } from '../../api/client'
 import { createMenuItem, getGathering, joinByInviteCode, listMenuItems, updateMenuItem, type MenuDraft } from '../../api/gatherings'
 import { DishEditor } from '../../components/DishEditor'
 import { Notice } from '../../components/Notice'
+import { PageShell } from '../../components/PageShell'
+import { StatusPill } from '../../components/StatusPill'
 import { getParticipant, getToken, getUser, saveParticipant } from '../../stores/session'
+import { formatDateTime } from '../../utils/datetime'
 import { goTo, loginUrl } from '../../utils/navigation'
+
+const statusValues: Array<'all' | MenuItemStatus> = ['all', 'planned', 'prepared', 'done', 'cancelled']
+const statusLabels = ['All', 'Planned', 'Prepared', 'Done', 'Cancelled']
 
 export default function GatheringPage() {
   const { params } = useRouter()
@@ -16,10 +22,14 @@ export default function GatheringPage() {
   const [participant, setParticipant] = useState<Participant | null>(() => getParticipant(code))
   const [items, setItems] = useState<MenuItem[]>([])
   const [editing, setEditing] = useState<MenuItem | null | undefined>(undefined)
+  const [conflict, setConflict] = useState<{ latest: MenuItem; draft: MenuDraft } | null>(null)
+  const [statusFilter, setStatusFilter] = useState<'all' | MenuItemStatus>('all')
+  const [categoryFilter, setCategoryFilter] = useState('All')
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
+  const [feedback, setFeedback] = useState('')
   const refresh = useCallback(async () => {
-    if (!code) { setError('缺少邀请码'); return }
+    if (!code) { setError('Missing invitation code.'); return }
     if (!getToken()) { await goTo(loginUrl(code)); return }
     try {
       const joined = await joinByInviteCode(code)
@@ -29,14 +39,14 @@ export default function GatheringPage() {
       setGathering(detail.gathering)
       setItems((await listMenuItems(detail.gathering.id)).menu_items)
       setError('')
-    } catch (e) {
-      if (e instanceof ApiError && e.status === 401) await goTo(loginUrl(code))
-      else setError('聚餐加载失败，请检查邀请码或下拉重试')
+    } catch (cause) {
+      if (cause instanceof ApiError && cause.status === 401) await goTo(loginUrl(code))
+      else setError('Could not load this gathering. Check the invitation or pull down to retry.')
     }
   }, [code])
   useDidShow(() => { void refresh(); Taro.showShareMenu({ withShareTicket: false }) })
   usePullDownRefresh(() => { void refresh().finally(() => Taro.stopPullDownRefresh()) })
-  useShareAppMessage(() => ({ title: gathering?.title || '一起点菜', path: `/pages/join/index?inviteCode=${encodeURIComponent(code)}` }))
+  useShareAppMessage(() => ({ title: gathering?.title || 'LetsOrder', path: `/pages/join/index?inviteCode=${encodeURIComponent(code)}` }))
 
   async function save(draft: MenuDraft) {
     if (!gathering || !participant || editing === undefined) return
@@ -46,36 +56,91 @@ export default function GatheringPage() {
       else await createMenuItem(gathering.id, participant.id, draft)
       setEditing(undefined)
       await refresh()
-    } catch (e) {
-      if (e instanceof ApiError && e.status === 409) {
-        setEditing(undefined)
-        await refresh()
-        setError('这道菜已被别人修改，请查看最新版本后再编辑')
-      } else if (e instanceof ApiError && e.status === 403) {
-        setEditing(undefined)
-        await refresh()
-        setError('菜单已锁定，无法继续修改')
-      } else setError('保存失败，请稍后重试')
+    } catch (cause) {
+      if (cause instanceof ApiError && cause.status === 409) {
+        const body = cause.body as { latest_menu_item?: MenuItem } | null
+        if (editing && body?.latest_menu_item) {
+          setConflict({ latest: body.latest_menu_item, draft })
+          setItems(previous => previous.map(item => item.id === editing.id ? body.latest_menu_item! : item))
+        } else setError('This dish changed elsewhere. Refresh and review the latest version.')
+      } else if (cause instanceof ApiError && cause.status === 403) {
+        setEditing(undefined); await refresh(); setError('Menu editing is locked.')
+      } else setError('Could not save this dish. Please try again.')
     } finally { setBusy(false) }
   }
-
+  async function useMine() {
+    if (!conflict || !participant) return
+    setBusy(true); setError('')
+    try {
+      await updateMenuItem(conflict.latest, participant.id, conflict.draft)
+      setConflict(null); setEditing(undefined); await refresh()
+    } catch (cause) {
+      if (cause instanceof ApiError && cause.status === 409) {
+        const body = cause.body as { latest_menu_item?: MenuItem } | null
+        if (body?.latest_menu_item) setConflict({ ...conflict, latest: body.latest_menu_item })
+        else setError('The dish changed again. Please refresh before saving.')
+      } else setError('Could not save your changes. Please try again.')
+    } finally { setBusy(false) }
+  }
+  async function copyInvite() {
+    try { await Taro.setClipboardData({ data: code }); setFeedback('Invitation code copied') }
+    catch { setError('Could not copy the invitation code.') }
+  }
+  async function copyReference(url: string) {
+    try { await Taro.setClipboardData({ data: url }); setFeedback('Reference link copied') }
+    catch { setError('Could not copy the reference link.') }
+  }
   const editable = !!gathering && gathering.status === 'active' && !gathering.is_locked && new Date(gathering.expires_at).getTime() > Date.now()
-  return <View className='page'>
-    <Text className='title'>{gathering?.title || '聚餐'}</Text>
-    {gathering && <Text className='muted'>{editable ? '菜单编辑中' : '菜单已锁定'} · {items.length} 道菜</Text>}
+  const categories = ['All', ...Array.from(new Set(items.map(item => item.category || 'Other'))).sort()]
+  const filtered = items.filter(item => (statusFilter === 'all' || item.status === statusFilter) && (categoryFilter === 'All' || (item.category || 'Other') === categoryFilter)).sort((a, b) => Number(a.status === 'cancelled') - Number(b.status === 'cancelled'))
+  return <PageShell eyebrow={`Menu workspace · ${code}`} title={gathering?.title || 'Menu workspace'} description='Add dishes, claim prep work, and keep the family menu tidy before it locks.'>
     {error && <Notice message={error} />}
-    {gathering && <View className='actions'>
-      <Button size='mini' onClick={() => void goTo(`/packages/review/index?inviteCode=${encodeURIComponent(code)}`)}>评分与照片</Button>
-      {(participant?.role === 'host' || getUser()?.role === 'admin') && <Button size='mini' onClick={() => void goTo(`/packages/admin/index?inviteCode=${encodeURIComponent(code)}`)}>聚餐管理</Button>}
+    {feedback && <Text className='success'>{feedback}</Text>}
+    {gathering && <View>
+      <View className='result-panel'>
+        <StatusPill status={gathering.status} />
+        <Text className='section-title'>{gathering.title}</Text>
+        {gathering.description && <Text className='body-copy'>{gathering.description}</Text>}
+        <Text className='muted'>Menu will lock at {formatDateTime(gathering.expires_at)}.</Text>
+        <Text className='muted' userSelect>Invitation code: {code}</Text>
+        <View className='action-row'>
+          <Button className='button small ghost' onClick={() => void copyInvite()}>Copy</Button>
+          <Button className='button small secondary' openType='share'>Share</Button>
+          {(participant?.role === 'host' || getUser()?.role === 'admin') && <Button className='button small secondary' onClick={() => void goTo(`/packages/admin/index?inviteCode=${encodeURIComponent(code)}`)}>On Track</Button>}
+          {(gathering.status === 'locked' || gathering.status === 'archived') && <Button className='button small secondary' onClick={() => void goTo(`/packages/review/index?inviteCode=${encodeURIComponent(code)}`)}>Review</Button>}
+        </View>
+      </View>
+      <View className='toolbar'>
+        <Picker mode='selector' range={statusLabels} value={statusValues.indexOf(statusFilter)} onChange={e => setStatusFilter(statusValues[Number(e.detail.value)])}><View className='field picker-field'>Status: {statusLabels[statusValues.indexOf(statusFilter)]}</View></Picker>
+        <Picker mode='selector' range={categories} value={Math.max(0, categories.indexOf(categoryFilter))} onChange={e => setCategoryFilter(categories[Number(e.detail.value)])}><View className='field picker-field'>Category: {categoryFilter}</View></Picker>
+      </View>
+      <Text className='muted'>{editable ? `Menu locks ${formatDateTime(gathering.expires_at)}` : 'Menu editing is locked'}</Text>
+      {editable && participant && editing === undefined && <Button className='button' onClick={() => setEditing(null)}>Add dish</Button>}
+      {conflict && <View className='section-card'>
+        <Text className='card-kicker'>Conflict detected</Text><Text className='section-title'>This dish changed while you were editing</Text>
+        <Text className='body-copy'>Review the latest version or overwrite it with your changes.</Text>
+        <View className='menu-row'><Text className='field-label'>Latest</Text><Text>{conflict.latest.name} · {conflict.latest.quantity} {conflict.latest.unit} · {conflict.latest.status}</Text></View>
+        <View className='menu-row'><Text className='field-label'>Your change</Text><Text>{conflict.draft.name} · {conflict.draft.quantity} {conflict.draft.unit} · {conflict.draft.status}</Text></View>
+        <View className='action-row'>
+          <Button className='button' onClick={() => { setEditing(conflict.latest); setConflict(null); setError('Loaded the latest dish. Review it before saving.') }}>Use latest</Button>
+          <Button className='button danger' disabled={busy} onClick={() => void useMine()}>{busy ? 'Saving...' : 'Use mine'}</Button>
+          <Button className='button ghost' onClick={() => setConflict(null)}>Cancel</Button>
+        </View>
+      </View>}
+      {editing !== undefined && <View style={{ display: conflict ? 'none' : 'block' }}><DishEditor item={editing} defaultOwner={getUser()?.display_name || ''} busy={busy} onCancel={() => setEditing(undefined)} onSave={draft => void save(draft)} /></View>}
+      {filtered.map(item => <View className='dish-card' key={item.id}>
+        <Text className='card-kicker'>{item.category || 'Other'}</Text>
+        <Text className='dish-name'>{item.name}</Text>
+        <Text className='body-copy'>{item.quantity} {item.unit || 'plates'}</Text>
+        <Text className='muted'>Chef: {item.owner_name || 'Unassigned'}</Text>
+        {item.note && <Text className='muted'>{item.note}</Text>}
+        <View className='action-row'><StatusPill status={item.status} />
+          {item.reference_url && <Button className='button small secondary' onClick={() => void copyReference(item.reference_url || '')}>Ref Link</Button>}
+          {editable && participant && <Button className='button small ghost' onClick={() => setEditing(item)}>Edit item</Button>}
+        </View>
+      </View>)}
+      {filtered.length === 0 && <Text className='empty-note'>No dishes match these filters.</Text>}
+      <Button className='button ghost' onClick={() => void refresh()}>Refresh menu</Button>
     </View>}
-    {editable && participant && editing === undefined && <Button className='button' onClick={() => setEditing(null)}>添加菜品</Button>}
-    {editing !== undefined && <DishEditor item={editing} defaultOwner={getUser()?.display_name || ''} busy={busy} onCancel={() => setEditing(undefined)} onSave={draft => void save(draft)} />}
-    {items.map(item => <View className='card' key={item.id}>
-      <Text className='dish-name'>{item.name}</Text>
-      <Text className='muted'>{item.quantity} {item.unit || '份'} · {item.owner_name || '待认领'} · {item.status}</Text>
-      {item.note && <Text className='muted'>{item.note}</Text>}
-      {editable && participant && <Button size='mini' onClick={() => setEditing(item)}>编辑</Button>}
-    </View>)}
-    <Button onClick={() => void refresh()}>刷新菜单</Button>
-  </View>
+  </PageShell>
 }
