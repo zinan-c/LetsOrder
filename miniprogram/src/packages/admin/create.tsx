@@ -61,7 +61,7 @@ export default function CreateGatheringPage() {
     {error && <Notice message={error} />}
     {created && <View className='card'>
       <Text>聚餐已创建。邀请码：{created.inviteCode}</Text>
-      <Text selectable>主持人认领码：{created.accessToken}</Text>
+      <Text userSelect>主持人认领码：{created.accessToken}</Text>
       <Button className='button' onClick={() => void openGathering(created.inviteCode)}>进入聚餐</Button>
     </View>}
     {!created && <Button className='button' disabled={busy || !title.trim() || !hostName.trim()} onClick={() => void submit()}>创建</Button>}
