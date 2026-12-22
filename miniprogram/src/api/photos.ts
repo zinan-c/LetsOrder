@@ -1,9 +1,15 @@
 import Taro from '@tarojs/taro'
 import type { Photo } from '../../../shared/contracts'
-import { apiBinaryRequest } from './client'
+import { apiBinaryRequest, apiRequest } from './client'
 import { listPhotos as fetchPhotos } from './gatherings'
 
 export const listPhotos = fetchPhotos
+
+export const updatePhotoCaption = (photoId: string, caption: string) =>
+  apiRequest<{ photo: Photo }>(`/api/photos/${encodeURIComponent(photoId)}`, 'PATCH', { caption })
+
+export const deletePhoto = (photoId: string) =>
+  apiRequest<{ photo: Photo }>(`/api/photos/${encodeURIComponent(photoId)}`, 'DELETE')
 
 function utf8(value: string): Uint8Array {
   const encoded = encodeURIComponent(value)
@@ -33,9 +39,9 @@ function imageExtension(bytes: Uint8Array): 'jpg' | 'png' | 'webp' | 'gif' | nul
 export async function uploadPhoto(gatheringId: string, filePath: string, caption: string): Promise<void> {
   const file = Taro.getFileSystemManager().readFileSync(filePath) as ArrayBuffer
   const bytes = new Uint8Array(file)
-  if (bytes.byteLength > 8 * 1024 * 1024) throw new Error('照片不能超过 8 MB')
+  if (bytes.byteLength > 8 * 1024 * 1024) throw new Error('Photos cannot exceed 8 MB.')
   const extension = imageExtension(bytes)
-  if (!extension) throw new Error('仅支持 JPG、PNG、WebP 或 GIF')
+  if (!extension) throw new Error('Use a JPG, PNG, WebP, or GIF photo.')
   const boundary = `letsorder-${Date.now()}`
   const mime = extension === 'jpg' ? 'image/jpeg' : `image/${extension}`
   const body = concat(
