@@ -15,3 +15,5 @@
 本地等效环境：设置 `LETSORDER_ADMIN_PASSWORD`，在仓库根目录运行 `docker compose -f deploy/compose.yaml up --build`。本机需已安装 Docker Compose 插件并启动 Docker daemon。
 
 小程序通过 `wx.cloud.callContainer` 调用服务，须将小程序关联目标环境，并在请求头指定 `X-WX-SERVICE`。Web 前端如继续使用，需要单独配置公网入口和允许的来源。
+
+若小程序请求收到 CloudBase 网关生成的 HTML `503 Service Temporarily Unavailable`，先按响应中的 `X-Cloudbase-Request-Id` 在云托管访问日志中定位请求，并检查当时的实例数、冷启动、版本流量和容器重启。服务缩容到 0 时可能在冷启动期间暂不可用；面向持续使用的小程序，可把最小实例数设为 1，但会增加持续运行费用。创建聚餐等写请求收到 503 后不要自动重试，先查聚餐列表，避免重复创建。
