@@ -1,26 +1,7 @@
 import { useRef, type FormEvent } from 'react';
+import { categoryOptions, unitOptions } from '../../../shared/dishOptions';
 import type { DishRecommendation, MenuItem } from '../types/menu';
 import AccessibleDialog from './AccessibleDialog';
-
-const categoryOptions = [
-  'Main',
-  'Protein',
-  'Vegetables',
-  'Snack',
-  'Dessert',
-  'Drink',
-  'Other',
-];
-
-const unitOptions = [
-  'plates',
-  'boxes',
-  'cups',
-  'pot',
-  'servings',
-  'pieces',
-  'bags',
-];
 
 export interface DishEditorDraft {
   name: string;

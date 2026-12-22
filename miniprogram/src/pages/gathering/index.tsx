@@ -3,7 +3,7 @@ import Taro, { useDidShow, usePullDownRefresh, useRouter, useShareAppMessage } f
 import { Button, Picker, Text, View } from '@tarojs/components'
 import type { Gathering, MenuItem, MenuItemStatus, Participant } from '../../../../shared/contracts'
 import { ApiError } from '../../api/client'
-import { createMenuItem, getGathering, joinByInviteCode, listMenuItems, updateMenuItem, type MenuDraft } from '../../api/gatherings'
+import { createMenuItem, getGathering, joinByInviteCode, listMenuItems, listParticipants, updateMenuItem, type MenuDraft } from '../../api/gatherings'
 import { DishEditor } from '../../components/DishEditor'
 import { Notice } from '../../components/Notice'
 import { PageShell } from '../../components/PageShell'
@@ -21,6 +21,7 @@ export default function GatheringPage() {
   const [gathering, setGathering] = useState<Gathering | null>(null)
   const [participant, setParticipant] = useState<Participant | null>(() => getParticipant(code))
   const [items, setItems] = useState<MenuItem[]>([])
+  const [participants, setParticipants] = useState<Participant[]>([])
   const [editing, setEditing] = useState<MenuItem | null | undefined>(undefined)
   const [conflict, setConflict] = useState<{ latest: MenuItem; draft: MenuDraft } | null>(null)
   const [statusFilter, setStatusFilter] = useState<'all' | MenuItemStatus>('all')
@@ -37,7 +38,9 @@ export default function GatheringPage() {
       setParticipant(joined.participant || null)
       const detail = await getGathering(code)
       setGathering(detail.gathering)
-      setItems((await listMenuItems(detail.gathering.id)).menu_items)
+      const [menu, people] = await Promise.all([listMenuItems(detail.gathering.id), listParticipants(detail.gathering.id)])
+      setItems(menu.menu_items)
+      setParticipants(people.participants)
       setError('')
     } catch (cause) {
       if (cause instanceof ApiError && cause.status === 401) await goTo(loginUrl(code))
@@ -92,6 +95,11 @@ export default function GatheringPage() {
   }
   const editable = !!gathering && gathering.status === 'active' && !gathering.is_locked && new Date(gathering.expires_at).getTime() > Date.now()
   const categories = ['All', ...Array.from(new Set(items.map(item => item.category || 'Other'))).sort()]
+  const ownerOptions = Array.from(new Set([
+    ...participants.map(person => person.display_name),
+    getUser()?.display_name,
+    editing?.owner_name,
+  ].filter((name): name is string => Boolean(name && name !== 'suite-admin'))))
   const filtered = items.filter(item => (statusFilter === 'all' || item.status === statusFilter) && (categoryFilter === 'All' || (item.category || 'Other') === categoryFilter)).sort((a, b) => Number(a.status === 'cancelled') - Number(b.status === 'cancelled'))
   return <PageShell eyebrow={`Menu workspace · ${code}`} title={gathering?.title || 'Menu workspace'} description='Add dishes, claim prep work, and keep the family menu tidy before it locks.'>
     {error && <Notice message={error} />}
@@ -130,7 +138,7 @@ export default function GatheringPage() {
           <Button className='button ghost' onClick={() => setConflict(null)}>Cancel</Button>
         </View>
       </View>}
-      {editing !== undefined && <View style={{ display: conflict ? 'none' : 'block' }}><DishEditor item={editing} defaultOwner={getUser()?.display_name || ''} busy={busy} onCancel={() => setEditing(undefined)} onSave={draft => void save(draft)} /></View>}
+      {editing !== undefined && <View style={{ display: conflict ? 'none' : 'block' }}><DishEditor item={editing} defaultOwner={getUser()?.display_name || ''} ownerOptions={ownerOptions} busy={busy} onCancel={() => setEditing(undefined)} onSave={draft => void save(draft)} /></View>}
       {filtered.map(item => <View className='dish-card' key={item.id}>
         <Text className='card-kicker'>{item.category || 'Other'}</Text>
         <Text className='dish-name'>{item.name}</Text>

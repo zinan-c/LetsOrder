@@ -1,14 +1,16 @@
 import { useEffect, useState } from 'react'
 import { Button, Input, Picker, Text, Textarea, View } from '@tarojs/components'
 import type { DishRecommendation, MenuItem, MenuItemStatus } from '../../../shared/contracts'
+import { categoryOptions, unitOptions } from '../../../shared/dishOptions'
 import { listDishRecommendations, type MenuDraft } from '../api/gatherings'
 
 const statuses: MenuItemStatus[] = ['planned', 'prepared', 'done', 'cancelled']
 const labels = ['Planned', 'Prepared', 'Done', 'Cancelled']
 
-export function DishEditor({ item, defaultOwner, busy, onCancel, onSave }: {
+export function DishEditor({ item, defaultOwner, ownerOptions, busy, onCancel, onSave }: {
   item: MenuItem | null
   defaultOwner: string
+  ownerOptions: string[]
   busy: boolean
   onCancel: () => void
   onSave: (draft: MenuDraft) => void
@@ -48,20 +50,23 @@ export function DishEditor({ item, defaultOwner, busy, onCancel, onSave }: {
     setName(recommendation.name)
     setCategory(recommendation.category || 'Main')
     setQuantity(String(recommendation.quantity))
-    setUnit(recommendation.unit || '')
+    setUnit(recommendation.unit || 'plates')
     setReferenceUrl(recommendation.reference_url || '')
     setNote(recommendation.note || '')
   }
   const count = Number(quantity)
   const valid = name.trim().length > 0 && Number.isInteger(count) && count > 0
+  const categories = category && !categoryOptions.includes(category) ? [...categoryOptions, category] : categoryOptions
+  const units = unit && !unitOptions.includes(unit) ? [...unitOptions, unit] : unitOptions
+  const owners = Array.from(new Set([...ownerOptions, owner].filter(value => value && value !== 'suite-admin')))
   return <View className='section-card'>
     <Text className='card-kicker'>Menu workspace</Text>
     <Text className='section-title'>{item ? 'Edit item' : 'Add dish'}</Text>
     <View className='field-group'><Text className='field-label'>Dish name</Text><Input className='field' value={name} placeholder='Dish name' onInput={e => setName(e.detail.value)} /></View>
-    <View className='field-group'><Text className='field-label'>Category</Text><Input className='field' value={category} placeholder='Main' onInput={e => setCategory(e.detail.value)} /></View>
+    <View className='field-group'><Text className='field-label'>Category</Text><Picker mode='selector' range={categories} value={Math.max(0, categories.indexOf(category))} onChange={e => setCategory(categories[Number(e.detail.value)])}><View className='field picker-field'>{category || 'Main'}</View></Picker></View>
     <View className='field-group'><Text className='field-label'>Quantity</Text><Input className='field' type='number' value={quantity} placeholder='1' onInput={e => setQuantity(e.detail.value)} /></View>
-    <View className='field-group'><Text className='field-label'>Unit</Text><Input className='field' value={unit} placeholder='plates' onInput={e => setUnit(e.detail.value)} /></View>
-    <View className='field-group'><Text className='field-label'>Chef</Text><Input className='field' value={owner} placeholder='Unassigned' onInput={e => setOwner(e.detail.value)} /></View>
+    <View className='field-group'><Text className='field-label'>Unit</Text><Picker mode='selector' range={units} value={Math.max(0, units.indexOf(unit))} onChange={e => setUnit(units[Number(e.detail.value)])}><View className='field picker-field'>{unit || 'plates'}</View></Picker></View>
+    <View className='field-group'><Text className='field-label'>Chef</Text><Picker mode='selector' range={owners} value={Math.max(0, owners.indexOf(owner))} onChange={e => setOwner(owners[Number(e.detail.value)])}><View className='field picker-field'>{owner || 'Choose a Chef'}</View></Picker></View>
     <View className='field-group'><Text className='field-label'>Reference link</Text><Input className='field' value={referenceUrl} placeholder='https://...' onInput={e => setReferenceUrl(e.detail.value)} /></View>
     <View className='field-group'><Text className='field-label'>Note</Text><Textarea className='field' value={note} placeholder='Optional notes' onInput={e => setNote(e.detail.value)} /></View>
     <View className='field-group'><Text className='field-label'>Status</Text><Picker mode='selector' range={labels} value={statuses.indexOf(status)} onChange={e => setStatus(statuses[Number(e.detail.value)])}><View className='field picker-field'>{labels[statuses.indexOf(status)]}</View></Picker></View>
