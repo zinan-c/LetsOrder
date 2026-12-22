@@ -42,7 +42,7 @@ export default function CreateGatheringPage() {
     }
     setCreated({ inviteCode: result.gathering.invite_code, accessToken: result.access_token })
     try {
-      const claim = await Taro.showModal({ title: '主持人认领码', content: `请私下发给主持人：${result.access_token}`, confirmText: '复制认领码', cancelText: '跳过' })
+      const claim = await Taro.showModal({ title: '主持人认领码', content: `请私下发给主持人：${result.access_token}`, confirmText: '复制', cancelText: '跳过' })
       if (claim.confirm) {
         try { await Taro.setClipboardData({ data: result.access_token }) }
         catch { setError('聚餐已创建，但复制认领码失败。请从下方手动保存。'); return }
