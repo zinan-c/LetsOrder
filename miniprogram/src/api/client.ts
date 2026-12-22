@@ -18,7 +18,7 @@ export class ApiError extends Error {
 
 export async function apiRequest<T>(path: string, method = 'GET', data?: unknown): Promise<T> {
   if (cloudConfig.env.startsWith('REPLACE_') || cloudConfig.service.startsWith('REPLACE_')) {
-    throw new Error('请先配置 CloudBase 环境 ID 和云托管服务名')
+    throw new Error('Configure the CloudBase environment and service before making requests.')
   }
   initCloud()
   const token = getToken()
@@ -42,7 +42,7 @@ export async function apiRequest<T>(path: string, method = 'GET', data?: unknown
 
 export async function apiBinaryRequest(path: string, method: 'GET' | 'POST', data?: ArrayBuffer, contentType?: string): Promise<ArrayBuffer> {
   if (cloudConfig.env.startsWith('REPLACE_') || cloudConfig.service.startsWith('REPLACE_')) {
-    throw new Error('请先配置 CloudBase 环境 ID 和云托管服务名')
+    throw new Error('Configure the CloudBase environment and service before making requests.')
   }
   initCloud()
   const token = getToken()
