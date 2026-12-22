@@ -115,7 +115,10 @@ export default function GatheringPage() {
         <Picker mode='selector' range={categories} value={Math.max(0, categories.indexOf(categoryFilter))} onChange={e => setCategoryFilter(categories[Number(e.detail.value)])}><View className='field picker-field'>Category: {categoryFilter}</View></Picker>
       </View>
       <Text className='muted'>{editable ? `Menu locks ${formatDateTime(gathering.expires_at)}` : 'Menu editing is locked'}</Text>
-      {editable && participant && editing === undefined && <Button className='button' onClick={() => setEditing(null)}>Add dish</Button>}
+      {editing === undefined && <View>
+        <Button className='button' disabled={!editable || !participant} onClick={() => setEditing(null)}>{gathering.status === 'archived' ? 'Gathering archived' : !editable ? 'Menu locked' : 'Add dish'}</Button>
+        {editable && !participant && getUser()?.role === 'admin' && <Text className='muted'>Admin can manage this gathering, but dishes must be edited by participants.</Text>}
+      </View>}
       {conflict && <View className='section-card'>
         <Text className='card-kicker'>Conflict detected</Text><Text className='section-title'>This dish changed while you were editing</Text>
         <Text className='body-copy'>Review the latest version or overwrite it with your changes.</Text>

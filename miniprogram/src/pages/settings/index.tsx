@@ -64,13 +64,14 @@ export default function SettingsPage() {
     {!user && <Button className='button' onClick={() => void Taro.redirectTo({ url: '/pages/login/index' })}>Log in</Button>}
     {user && <View>
       <View className='action-row'><Button className={tab === 'account' ? 'button small' : 'button small ghost'} onClick={() => setTab('account')}>Account Setting</Button>{user.role === 'admin' && <Button className={tab === 'members' ? 'button small' : 'button small ghost'} onClick={() => setTab('members')}>Member Management</Button>}</View>
+      <Button className='button ghost' disabled={busy} onClick={() => void signOut()}>{busy ? 'Logging out...' : 'Log out'}</Button>
       {tab === 'account' ? <View>
         <View className='field-group'><Text className='field-label'>Username</Text><Text className='field'>{user.username}</Text></View>
         <View className='field-group'><Text className='field-label'>Display name</Text><Input className='field' disabled={isSystemAdmin} value={displayName} onInput={e => setDisplayName(e.detail.value)} /></View>
         <View className='field-group'><Text className='field-label'>New password</Text><Input className='field' disabled={isSystemAdmin} password value={password} placeholder='Leave blank to keep current password' onInput={e => setPassword(e.detail.value)} /></View>
         {isSystemAdmin && <Text className='field-label'>System admin credentials are managed by server configuration.</Text>}
         {!!message && <Text className={message === 'Account updated.' ? 'success' : 'error'}>{message}</Text>}
-        <View className='action-row'><Button className='button' disabled={busy || isSystemAdmin} onClick={() => void save()}>{busy ? 'Saving...' : 'Save changes'}</Button><Button className='button ghost' disabled={busy} onClick={() => void signOut()}>{busy ? 'Logging out...' : 'Log out'}</Button></View>
+        <View className='action-row'><Button className='button' disabled={busy || isSystemAdmin} onClick={() => void save()}>{busy ? 'Saving...' : 'Save changes'}</Button></View>
       </View> : <View>
         {loadingMembers && <Text className='field-label'>Loading members...</Text>}
         {membersError && <Text className='error'>Could not load member management.</Text>}
