@@ -1,4 +1,4 @@
-import { Fragment, useCallback, useState } from 'react'
+import { Fragment, useCallback, useEffect, useState } from 'react'
 import Taro, { useDidShow, usePullDownRefresh, useRouter, useShareAppMessage } from '@tarojs/taro'
 import { Button, Picker, Text, View } from '@tarojs/components'
 import type { Gathering, MenuItem, MenuItemStatus, Participant } from '../../../../shared/contracts'
@@ -29,6 +29,17 @@ export default function GatheringPage() {
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   const [feedback, setFeedback] = useState('')
+  const activeEditor = editing === null ? 'add' : editing?.id
+  useEffect(() => {
+    if (!activeEditor) return
+    Taro.nextTick(() => {
+      void Taro.pageScrollTo({
+        selector: activeEditor === 'add' ? '#add-dish-anchor' : `#dish-${activeEditor}`,
+        offsetTop: -4,
+        duration: 220,
+      })
+    })
+  }, [activeEditor])
   const refresh = useCallback(async () => {
     if (!code) { setError('Missing invitation code.'); return }
     if (!getToken()) { await goTo(loginUrl(code)); return }
@@ -123,12 +134,12 @@ export default function GatheringPage() {
         <Picker mode='selector' range={categories} value={Math.max(0, categories.indexOf(categoryFilter))} onChange={e => setCategoryFilter(categories[Number(e.detail.value)])}><View className='field picker-field'>Category: {categoryFilter}</View></Picker>
       </View>
       <Text className='muted'>{editable ? `Menu locks ${formatDateTime(gathering.expires_at)}` : 'Menu editing is locked'}</Text>
-      <View>
+      <View id='add-dish-anchor'>
         <Button className='button' disabled={!editable || !participant || busy} onClick={() => { setEditing(editing === null ? undefined : null); setConflict(null) }}>{gathering.status === 'archived' ? 'Gathering archived' : !editable ? 'Menu locked' : editing === null ? 'Close add form' : 'Add dish'}</Button>
         {editable && !participant && getUser()?.role === 'admin' && <Text className='muted'>Admin can manage this gathering, but dishes must be edited by participants.</Text>}
       </View>
       {editing === null && <View className='add-dish-editor'><DishEditor item={null} defaultOwner={getUser()?.display_name || ''} ownerOptions={ownerOptions} busy={busy} onCancel={() => setEditing(undefined)} onSave={draft => void save(draft)} /></View>}
-      {filtered.map(item => <Fragment key={item.id}><View className={`dish-card${editing?.id === item.id ? ' editing' : ''}`}>
+      {filtered.map(item => <Fragment key={item.id}><View id={`dish-${item.id}`} className={`dish-card${editing?.id === item.id ? ' editing' : ''}`}>
         <Text className='card-kicker'>{item.category || 'Other'}</Text>
         <Text className='dish-name'>{item.name}</Text>
         <Text className='body-copy'>{item.quantity} {item.unit || 'plates'}</Text>
