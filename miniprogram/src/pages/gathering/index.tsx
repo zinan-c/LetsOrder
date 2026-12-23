@@ -123,11 +123,11 @@ export default function GatheringPage() {
         <Picker mode='selector' range={categories} value={Math.max(0, categories.indexOf(categoryFilter))} onChange={e => setCategoryFilter(categories[Number(e.detail.value)])}><View className='field picker-field'>Category: {categoryFilter}</View></Picker>
       </View>
       <Text className='muted'>{editable ? `Menu locks ${formatDateTime(gathering.expires_at)}` : 'Menu editing is locked'}</Text>
-      {editing === undefined && <View>
-        <Button className='button' disabled={!editable || !participant} onClick={() => setEditing(null)}>{gathering.status === 'archived' ? 'Gathering archived' : !editable ? 'Menu locked' : 'Add dish'}</Button>
+      <View>
+        <Button className='button' disabled={!editable || !participant || busy} onClick={() => { setEditing(editing === null ? undefined : null); setConflict(null) }}>{gathering.status === 'archived' ? 'Gathering archived' : !editable ? 'Menu locked' : editing === null ? 'Close add form' : 'Add dish'}</Button>
         {editable && !participant && getUser()?.role === 'admin' && <Text className='muted'>Admin can manage this gathering, but dishes must be edited by participants.</Text>}
-      </View>}
-      {editing === null && <DishEditor item={null} defaultOwner={getUser()?.display_name || ''} ownerOptions={ownerOptions} busy={busy} onCancel={() => setEditing(undefined)} onSave={draft => void save(draft)} />}
+      </View>
+      {editing === null && <View className='add-dish-editor'><DishEditor item={null} defaultOwner={getUser()?.display_name || ''} ownerOptions={ownerOptions} busy={busy} onCancel={() => setEditing(undefined)} onSave={draft => void save(draft)} /></View>}
       {filtered.map(item => <Fragment key={item.id}><View className={`dish-card${editing?.id === item.id ? ' editing' : ''}`}>
         <Text className='card-kicker'>{item.category || 'Other'}</Text>
         <Text className='dish-name'>{item.name}</Text>

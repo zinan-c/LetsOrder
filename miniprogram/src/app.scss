@@ -36,6 +36,7 @@ textarea.field { min-height: 150rpx; }
 .status-pill.red { background: #fee2e2; color: #991b1b; }
 .menu-row, .dish-card, .photo-card { margin-top: 20rpx; padding: 25rpx; border: 2rpx solid #fed7aa; border-radius: 24rpx; background: white; }
 .dish-card.editing { border-bottom-right-radius: 0; border-bottom-left-radius: 0; }
+.add-dish-editor { margin-top: 20rpx; }
 .dish-editor-panel { margin-top: -2rpx; padding: 24rpx; border: 2rpx solid #fed7aa; border-radius: 0 0 24rpx 24rpx; background: white; }
 .menu-row > .button.small { margin-top: 18rpx; }
 .menu-row-title, .dish-name { display: block; color: #7c2d12; font-size: 32rpx; font-weight: 800; }
