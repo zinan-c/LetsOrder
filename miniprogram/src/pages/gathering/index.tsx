@@ -1,4 +1,4 @@
-import { useCallback, useState } from 'react'
+import { Fragment, useCallback, useState } from 'react'
 import Taro, { useDidShow, usePullDownRefresh, useRouter, useShareAppMessage } from '@tarojs/taro'
 import { Button, Picker, Text, View } from '@tarojs/components'
 import type { Gathering, MenuItem, MenuItemStatus, Participant } from '../../../../shared/contracts'
@@ -128,7 +128,7 @@ export default function GatheringPage() {
         {editable && !participant && getUser()?.role === 'admin' && <Text className='muted'>Admin can manage this gathering, but dishes must be edited by participants.</Text>}
       </View>}
       {editing === null && <DishEditor item={null} defaultOwner={getUser()?.display_name || ''} ownerOptions={ownerOptions} busy={busy} onCancel={() => setEditing(undefined)} onSave={draft => void save(draft)} />}
-      {filtered.map(item => <View className='dish-card' key={item.id}>
+      {filtered.map(item => <Fragment key={item.id}><View className={`dish-card${editing?.id === item.id ? ' editing' : ''}`}>
         <Text className='card-kicker'>{item.category || 'Other'}</Text>
         <Text className='dish-name'>{item.name}</Text>
         <Text className='body-copy'>{item.quantity} {item.unit || 'plates'}</Text>
@@ -138,7 +138,8 @@ export default function GatheringPage() {
           {item.reference_url && <Button className='button small secondary' onClick={() => void copyReference(item.reference_url || '')}>Ref Link</Button>}
           {editable && participant && <Button className='button small ghost' onClick={() => { setEditing(editing?.id === item.id ? undefined : item); setConflict(null) }}>{editing?.id === item.id ? 'Close editor' : 'Edit item'}</Button>}
         </View>
-        {editing?.id === item.id && <View>
+      </View>
+        {editing?.id === item.id && <View className='dish-editor-panel'>
           {conflict && <View className='dish-editor-inline'>
             <Text className='card-kicker'>Conflict detected</Text><Text className='section-title'>This dish changed while you were editing</Text>
             <Text className='body-copy'>Review the latest version or overwrite it with your changes.</Text>
@@ -152,7 +153,7 @@ export default function GatheringPage() {
           </View>}
           <View style={{ display: conflict ? 'none' : 'block' }}><DishEditor item={editing} defaultOwner={getUser()?.display_name || ''} ownerOptions={ownerOptions} inline busy={busy} onCancel={() => setEditing(undefined)} onSave={draft => void save(draft)} /></View>
         </View>}
-      </View>)}
+      </Fragment>)}
       {filtered.length === 0 && <Text className='empty-note'>No dishes match these filters.</Text>}
       <Button className='button ghost' onClick={() => void refresh()}>Refresh menu</Button>
     </View>}
